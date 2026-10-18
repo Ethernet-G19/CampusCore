@@ -1,0 +1,42 @@
+.DS_Store
+.DS_Store
+.DS_Store
+.vscode/
+
+# Backend build output
+backend/target/
+
+# Frontend dependencies/build output
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Environment/secrets
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+
+# Backend build output
+backend/target/
+
+# Frontend dependencies/build output
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Environment/secrets
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
