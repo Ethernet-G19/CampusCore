@@ -18,10 +18,17 @@ public class RefreshToken {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "token", nullable = false, unique = true, length = 512)
+    @Column(name = "token", nullable = false, unique = true, length = 64)
+    // SHA-256 digest only; raw bearer credentials must never be persisted.
     private String token;
 
-    @OneToOne(fetch = FetchType.LAZY)
+    @Transient
+    private String rawToken;
+
+    public String getRawToken() { return rawToken; }
+    public void setRawToken(String rawToken) { this.rawToken = rawToken; }
+
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 

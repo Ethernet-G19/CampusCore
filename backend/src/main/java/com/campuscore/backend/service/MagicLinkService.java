@@ -25,6 +25,9 @@ public class MagicLinkService {
 
     private static final long MAGIC_LINK_EXPIRY_HOURS = 48L;
 
+    @org.springframework.beans.factory.annotation.Value("${spring.mail.username:no-reply@campuscore.com}")
+    private String fromAddress = "no-reply@campuscore.com";
+
     private final MagicLinkTokenRepository magicLinkTokenRepository;
     private final FacultyRepository facultyRepository;
     private final BatchRepository batchRepository;
@@ -69,7 +72,8 @@ public class MagicLinkService {
         String rawToken = UUID.randomUUID().toString();
 
         MagicLinkToken magicLinkToken = new MagicLinkToken();
-        magicLinkToken.setToken(rawToken);
+        magicLinkToken.setToken(com.campuscore.backend.util.SecurityUtils.hashToken(rawToken));
+        magicLinkToken.setRawToken(rawToken);
         magicLinkToken.setEmail(request.getEmail());
         magicLinkToken.setAssignedRole(role);
         magicLinkToken.setFaculty(faculty);
@@ -117,6 +121,7 @@ public class MagicLinkService {
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(fromAddress);
             helper.setTo(toEmail);
             helper.setSubject("CampusCore — Your Onboarding Invitation");
             helper.setText(htmlBody, true);

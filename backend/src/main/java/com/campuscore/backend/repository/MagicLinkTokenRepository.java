@@ -10,5 +10,10 @@ import java.util.UUID;
 @Repository
 public interface MagicLinkTokenRepository extends JpaRepository<MagicLinkToken, UUID> {
 
-    Optional<MagicLinkToken> findByToken(String token);
+    @org.springframework.data.jpa.repository.Query("SELECT t FROM MagicLinkToken t WHERE t.token = :hash")
+    Optional<MagicLinkToken> findByTokenHash(@org.springframework.data.repository.query.Param("hash") String hash);
+
+    default Optional<MagicLinkToken> findByToken(String rawToken) {
+        return findByTokenHash(com.campuscore.backend.util.SecurityUtils.hashToken(rawToken));
+    }
 }

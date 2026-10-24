@@ -1,6 +1,7 @@
 package com.campuscore.backend.config;
 
 import com.campuscore.backend.security.JwtAuthenticationFilter;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -38,9 +39,16 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(errors -> errors
+                        .authenticationEntryPoint((request, response, exception) -> response.sendError(401))
+                        .accessDeniedHandler((request, response, exception) -> response.sendError(403)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/**", "/api/v1/magic-links/**").permitAll()
                         .requestMatchers("/api/v1/admin/**").hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/faculties", "/api/v1/faculties/**",
+                                "/api/v1/degrees", "/api/v1/degrees/**", "/api/v1/batches", "/api/v1/batches/**").authenticated()
+                        .requestMatchers("/api/v1/faculties", "/api/v1/faculties/**",
+                                "/api/v1/degrees", "/api/v1/degrees/**", "/api/v1/batches", "/api/v1/batches/**").hasRole("SYSTEM_ADMIN")
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())

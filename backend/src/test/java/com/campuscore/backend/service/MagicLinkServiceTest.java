@@ -87,7 +87,8 @@ class MagicLinkServiceTest {
         assertEquals(faculty, savedToken.getFaculty());
         assertNull(savedToken.getBatch());
         assertFalse(savedToken.isUsed());
-        assertNotNull(savedToken.getToken());
+        assertEquals(com.campuscore.backend.util.SecurityUtils.hashToken(savedToken.getRawToken()), savedToken.getToken());
+        assertNotEquals(savedToken.getRawToken(), savedToken.getToken());
 
         verify(mailSender).send(any(MimeMessage.class));
     }

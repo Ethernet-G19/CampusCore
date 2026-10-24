@@ -75,12 +75,14 @@ public class User implements UserDetails {
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
+        setEmail(this.email);
         this.createdAt = now;
         this.updatedAt = now;
     }
 
     @PreUpdate
     protected void onUpdate() {
+        setEmail(this.email);
         this.updatedAt = Instant.now();
     }
 
@@ -129,7 +131,7 @@ public class User implements UserDetails {
 
     public String getEmail() { return email; }
 
-    public void setEmail(String email) { this.email = email; }
+    public void setEmail(String email) { this.email = email == null ? null : email.trim().toLowerCase(java.util.Locale.ROOT); }
 
     public void setPassword(String password) { this.password = password; }
 

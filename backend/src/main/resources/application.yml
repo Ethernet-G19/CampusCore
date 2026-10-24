@@ -10,7 +10,7 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
@@ -22,16 +22,16 @@ spring:
 
   mail:
     host: ${MAIL_HOST:smtp.gmail.com}
-    port: 2525
+    port: ${MAIL_PORT:587}
     username: ${MAIL_USERNAME:no-reply@campuscore.com}
     password: ${MAIL_PASSWORD:}
     properties:
       mail:
         smtp:
-          auth: true
+          auth: ${MAIL_SMTP_AUTH:true}
           starttls:
-            enable: true
-            required: true
+            enable: ${MAIL_STARTTLS_ENABLE:true}
+            required: ${MAIL_STARTTLS_REQUIRED:true}
 
 server:
   port: 8080

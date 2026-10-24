@@ -19,8 +19,15 @@ public class MagicLinkToken {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "token", nullable = false, unique = true, length = 512)
+    @Column(name = "token", nullable = false, unique = true, length = 64)
+    // SHA-256 digest only; raw bearer credentials must never be persisted.
     private String token;
+
+    @Transient
+    private String rawToken;
+
+    public String getRawToken() { return rawToken; }
+    public void setRawToken(String rawToken) { this.rawToken = rawToken; }
 
     @Column(name = "email", nullable = false, length = 255)
     private String email;
@@ -64,7 +71,7 @@ public class MagicLinkToken {
 
     public String getEmail() { return email; }
 
-    public void setEmail(String email) { this.email = email; }
+    public void setEmail(String email) { this.email = email == null ? null : email.trim().toLowerCase(java.util.Locale.ROOT); }
 
     public Role getAssignedRole() { return assignedRole; }
 

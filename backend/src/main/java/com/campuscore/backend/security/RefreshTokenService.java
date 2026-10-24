@@ -25,21 +25,22 @@ public class RefreshTokenService {
     }
 
     public Optional<RefreshToken> findByToken(String token) {
-        return refreshTokenRepository.findByToken(token);
+        return refreshTokenRepository.findByToken(com.campuscore.backend.util.SecurityUtils.hashToken(token));
     }
 
     @Transactional
     public RefreshToken createRefreshToken(User user) {
-        // Revoke any existing token for this user (rotation)
-        refreshTokenRepository.findByUser(user)
-                .ifPresent(existing -> {
-                    existing.setRevoked(true);
-                    refreshTokenRepository.save(existing);
-                });
+        if (!user.isEnabled()) {
+            throw new IllegalArgumentException("Cannot issue refresh tokens for an inactive user");
+        }
+        refreshTokenRepository.lockUser(user.getId());
+        refreshTokenRepository.revokeAllByUser(user);
+        String rawToken = UUID.randomUUID().toString();
 
         RefreshToken refreshToken = new RefreshToken();
         refreshToken.setUser(user);
-        refreshToken.setToken(UUID.randomUUID().toString());
+        refreshToken.setToken(com.campuscore.backend.util.SecurityUtils.hashToken(rawToken));
+        refreshToken.setRawToken(rawToken);
         refreshToken.setExpiryDate(Instant.now().plusMillis(refreshTokenDurationMs));
         refreshToken.setRevoked(false);
 
@@ -47,10 +48,11 @@ public class RefreshTokenService {
     }
 
     public RefreshToken verifyExpiration(RefreshToken token) {
-        if (token.isRevoked() || token.getExpiryDate().isBefore(Instant.now())) {
+        if (token.isRevoked() || !token.getExpiryDate().isAfter(Instant.now())
+                || token.getUser() == null || !token.getUser().isEnabled()) {
             token.setRevoked(true);
             refreshTokenRepository.save(token);
-            throw new TokenRefreshException(token.getToken(),
+            throw new TokenRefreshException("redacted",
                     "Refresh token has expired or been revoked. Please sign in again.");
         }
         return token;
@@ -58,10 +60,7 @@ public class RefreshTokenService {
 
     @Transactional
     public void revokeAllUserTokens(User user) {
-        refreshTokenRepository.findByUser(user)
-                .ifPresent(t -> {
-                    t.setRevoked(true);
-                    refreshTokenRepository.save(t);
-                });
+        refreshTokenRepository.lockUser(user.getId());
+        refreshTokenRepository.revokeAllByUser(user);
     }
 }
