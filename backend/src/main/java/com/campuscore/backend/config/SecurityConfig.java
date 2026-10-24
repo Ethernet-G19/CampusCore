@@ -44,11 +44,18 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, exception) -> response.sendError(403)))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/**", "/api/v1/magic-links/**").permitAll()
-                        .requestMatchers("/api/v1/admin/**").hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN")
+                        .requestMatchers("/api/v1/admin/appoint-faculty-admin").hasRole("SYSTEM_ADMIN")
+                        .requestMatchers("/api/v1/admin/**").hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN", "MAIN_REP")
                         .requestMatchers(HttpMethod.GET, "/api/v1/faculties", "/api/v1/faculties/**",
                                 "/api/v1/degrees", "/api/v1/degrees/**", "/api/v1/batches", "/api/v1/batches/**").authenticated()
                         .requestMatchers("/api/v1/faculties", "/api/v1/faculties/**",
-                                "/api/v1/degrees", "/api/v1/degrees/**", "/api/v1/batches", "/api/v1/batches/**").hasRole("SYSTEM_ADMIN")
+                                "/api/v1/degrees", "/api/v1/degrees/**").hasRole("SYSTEM_ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/batches", "/api/v1/batches/**")
+                                .hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/batches", "/api/v1/batches/**")
+                                .hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/batches", "/api/v1/batches/**")
+                                .hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN")
                         .anyRequest().authenticated()
                 )
                 .authenticationProvider(authenticationProvider())

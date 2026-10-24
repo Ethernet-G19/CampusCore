@@ -39,7 +39,7 @@ server:
 application:
   security:
     jwt:
-      secret-key: ${JWT_SECRET_KEY:3cfa76ef14937c1c0ea519f8fc057a80fcd04a7420f8e8bcd0a7567c272e007b}
+      secret-key: ${JWT_SECRET_KEY}
       expiration: ${JWT_EXPIRATION:900000}
       refresh-token:
         expiration: ${JWT_REFRESH_EXPIRATION:604800000}

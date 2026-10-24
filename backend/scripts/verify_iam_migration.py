@@ -16,15 +16,15 @@ schema = "iam_review_" + uuid.uuid4().hex
 seed = """
 INSERT INTO faculties(id,name) VALUES ('00000000-0000-0000-0000-000000000001','Test Faculty');
 INSERT INTO users(id,email,first_name,last_name,role,faculty_id) VALUES ('00000000-0000-0000-0000-000000000002','Student@Campus.edu','Test','User','STUDENT','00000000-0000-0000-0000-000000000001');
-INSERT INTO refresh_tokens(token,user_id,expiry_date) VALUES ('old-refresh-one','00000000-0000-0000-0000-000000000002',now()+interval '1 day'),('old-refresh-two','00000000-0000-0000-0000-000000000002',now()+interval '2 days');
-INSERT INTO magic_link_tokens(token,email,assigned_role,expires_at) VALUES ('old-magic','Rep@Campus.edu','MAIN_REP',now()+interval '1 day');
+INSERT INTO refresh_tokens(token_hash,user_id,expiry_date) VALUES ('old-refresh-one','00000000-0000-0000-0000-000000000002',now()+interval '1 day'),('old-refresh-two','00000000-0000-0000-0000-000000000002',now()+interval '2 days');
+INSERT INTO magic_link_tokens(token_hash,email,assigned_role,expires_at) VALUES ('old-magic','Rep@Campus.edu','MAIN_REP',now()+interval '1 day');
 """
 checks = """
 DO $$ BEGIN
  IF (SELECT COUNT(*) FROM faculties) <> 1 THEN RAISE EXCEPTION 'Academic data lost'; END IF;
  IF (SELECT email FROM users LIMIT 1) <> 'student@campus.edu' THEN RAISE EXCEPTION 'Email normalization failed'; END IF;
- IF NOT EXISTS (SELECT 1 FROM refresh_tokens WHERE token=encode(sha256(convert_to('old-refresh-one','UTF8')),'hex')) THEN RAISE EXCEPTION 'Refresh conversion failed'; END IF;
- IF NOT EXISTS (SELECT 1 FROM magic_link_tokens WHERE token=encode(sha256(convert_to('old-magic','UTF8')),'hex')) THEN RAISE EXCEPTION 'Magic conversion failed'; END IF;
+ IF NOT EXISTS (SELECT 1 FROM refresh_tokens WHERE token_hash=encode(sha256(convert_to('old-refresh-one','UTF8')),'hex')) THEN RAISE EXCEPTION 'Refresh conversion failed'; END IF;
+ IF NOT EXISTS (SELECT 1 FROM magic_link_tokens WHERE token_hash=encode(sha256(convert_to('old-magic','UTF8')),'hex')) THEN RAISE EXCEPTION 'Magic conversion failed'; END IF;
  IF (SELECT COUNT(*) FROM refresh_tokens WHERE revoked=false) <> 1 THEN RAISE EXCEPTION 'Active token cleanup failed'; END IF;
  BEGIN
   UPDATE users SET role='INVALID'; RAISE EXCEPTION 'Invalid role accepted';
@@ -39,7 +39,7 @@ DO $$ BEGIN
   DELETE FROM faculties; RAISE EXCEPTION 'Referenced faculty deleted';
  EXCEPTION WHEN restrict_violation OR foreign_key_violation THEN NULL; END;
  BEGIN
-  INSERT INTO refresh_tokens(token,user_id,expiry_date) VALUES (repeat('a',64),'00000000-0000-0000-0000-000000000002',now()+interval '1 day'); RAISE EXCEPTION 'Multiple active tokens accepted';
+  INSERT INTO refresh_tokens(token_hash,user_id,expiry_date) VALUES (repeat('a',64),'00000000-0000-0000-0000-000000000002',now()+interval '1 day'); RAISE EXCEPTION 'Multiple active tokens accepted';
  EXCEPTION WHEN unique_violation THEN NULL; END;
 END $$;
 SELECT 'PASS: academic preservation, role checks, token conversion, email uniqueness, restricted deletion, single active refresh token';

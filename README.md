@@ -38,3 +38,13 @@ Runs on [http://localhost:3000](http://localhost:3000).
 All REST endpoints are prefixed with `/api/v1/`.
 
 Backend runs on port `8080`.
+
+### Passwordless IAM
+
+- `POST /api/v1/admin/appoint-faculty-admin` — System Admin invites a Faculty Admin.
+- `POST /api/v1/admin/appoint-rep` — Faculty Admin appoints a Main Rep; Main Rep appoints a Sub Rep.
+- `POST /api/v1/admin/invite-student` — Main Rep invites a student to their assigned batch.
+- `POST /api/v1/auth/magic-link/redeem` — Redeems the email link and returns access and refresh tokens.
+- `POST /api/v1/auth/refresh` — Rotates an active refresh token and returns a new token pair.
+
+Set `JWT_SECRET_KEY` to a private Base64-encoded key of at least 256 bits before starting the backend. Configure `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, and `MAIL_PASSWORD` for the SMTP provider.

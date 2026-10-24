@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.security.Principal;
 import java.util.UUID;
 
 @RestController
@@ -64,8 +65,9 @@ public class DegreeController {
     }
 
     @GetMapping("/{id}/batches")
-    public ResponseEntity<List<BatchResponseDto>> getBatchesByDegreeId(@PathVariable UUID id) {
-        List<BatchResponseDto> batches = degreeService.getBatchesByDegreeId(id);
+    public ResponseEntity<List<BatchResponseDto>> getBatchesByDegreeId(
+            @PathVariable UUID id, Principal actor) {
+        List<BatchResponseDto> batches = degreeService.getBatchesByDegreeId(id, actor.getName());
         return ResponseEntity.ok(batches);
     }
 }

@@ -56,6 +56,17 @@ class UserTest {
     }
 
     @Test
+    @DisplayName("User should normalize email to trimmed lowercase")
+    void shouldNormalizeEmailToLowercase() {
+        User user = new User();
+        user.setEmail("  Jane.Doe@CampusCore.EDU  ");
+        assertEquals("jane.doe@campuscore.edu", user.getEmail());
+
+        user.onCreate();
+        assertEquals("jane.doe@campuscore.edu", user.getEmail());
+    }
+
+    @Test
     @DisplayName("User should be disabled when isActivated is false")
     void userShouldBeDisabledWhenNotActivated() {
         User user = new User();
@@ -114,4 +125,3 @@ class UserTest {
         assertNotEquals(user1, user3);
     }
 }
-

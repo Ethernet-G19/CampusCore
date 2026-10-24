@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
+import java.util.Locale;
 import java.util.UUID;
 
 public class AppointRepRequest {
@@ -26,7 +27,9 @@ public class AppointRepRequest {
 
     public String getEmail() { return email; }
 
-    public void setEmail(String email) { this.email = email; }
+    public void setEmail(String email) {
+        this.email = email != null ? email.trim().toLowerCase(Locale.ROOT) : null;
+    }
 
     public Role getRole() { return role; }
 

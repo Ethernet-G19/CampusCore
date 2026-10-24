@@ -49,13 +49,25 @@ class MagicLinkSmtpTest {
             FacultyRepository faculties=mock(FacultyRepository.class);
             BatchRepository batches=mock(BatchRepository.class);
             MagicLinkTokenRepository tokens=mock(MagicLinkTokenRepository.class);
+            UserRepository users=mock(UserRepository.class);
             MagicLinkProperties properties=mock(MagicLinkProperties.class);
             when(properties.getBaseUrl()).thenReturn("https://campus.example");
             UUID id=UUID.randomUUID();
-            when(faculties.findById(id)).thenReturn(Optional.of(new Faculty(id,"Computing")));
+            Faculty faculty=new Faculty(id,"Computing");
+            UUID degreeId=UUID.randomUUID();
+            Degree degree=new Degree(degreeId,"Software Engineering",faculty);
+            Batch batch=new Batch(UUID.randomUUID(),"2025 Intake","2025",degree);
+            when(faculties.findById(id)).thenReturn(Optional.of(faculty));
+            when(batches.findById(batch.getId())).thenReturn(Optional.of(batch));
+            User actor=new User();
+            actor.setEmail("admin@campus.edu");
+            actor.setRole(Role.FACULTY_ADMIN);
+            actor.setFaculty(faculty);
+            when(users.findWithOrganizationByEmailIgnoreCase(actor.getEmail())).thenReturn(Optional.of(actor));
             AppointRepRequest request=new AppointRepRequest(); request.setEmail("rep@campus.edu");
-            request.setFacultyId(id); request.setRole(Role.MAIN_REP);
-            new MagicLinkService(tokens,faculties,batches,sender,properties).generateAndSendMagicLink(request);
+            request.setFacultyId(id); request.setBatchId(batch.getId()); request.setRole(Role.MAIN_REP);
+            new MagicLinkService(tokens,faculties,batches,users,sender,properties)
+                    .generateAndSendMagicLink(request,actor.getEmail());
             String message=delivered.get(10,TimeUnit.SECONDS);
             ArgumentCaptor<MagicLinkToken> saved=ArgumentCaptor.forClass(MagicLinkToken.class);
             verify(tokens).save(saved.capture());

@@ -1,6 +1,7 @@
 package com.campuscore.backend.repository;
 
 import com.campuscore.backend.entity.User;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -10,7 +11,18 @@ import java.util.UUID;
 @Repository
 public interface UserRepository extends JpaRepository<User, UUID> {
 
-    Optional<User> findByEmail(String email);
+    Optional<User> findByEmailIgnoreCase(String email);
 
-    boolean existsByEmail(String email);
+    @EntityGraph(attributePaths = {"faculty", "batch", "batch.degree", "batch.degree.faculty"})
+    Optional<User> findWithOrganizationByEmailIgnoreCase(String email);
+
+    default Optional<User> findByEmail(String email) {
+        return findByEmailIgnoreCase(email);
+    }
+
+    boolean existsByEmailIgnoreCase(String email);
+
+    default boolean existsByEmail(String email) {
+        return existsByEmailIgnoreCase(email);
+    }
 }

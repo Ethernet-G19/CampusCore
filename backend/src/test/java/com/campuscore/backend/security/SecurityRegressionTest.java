@@ -33,7 +33,9 @@ class SecurityRegressionTest {
         @Bean UserDetailsService users() { return mock(UserDetailsService.class); }
     }
     @RestController static class Endpoints {
-        @RequestMapping({"/api/v1/faculties", "/api/v1/degrees", "/api/v1/batches"})
+        @RequestMapping({"/api/v1/faculties", "/api/v1/degrees", "/api/v1/batches",
+                "/api/v1/admin/appoint-rep", "/api/v1/admin/appoint-faculty-admin",
+                "/api/v1/admin/invite-student"})
         String academic() { return "ok"; }
     }
     @Autowired WebApplicationContext context;
@@ -50,14 +52,35 @@ class SecurityRegressionTest {
         user=new User(); user.setEmail("student@campus.edu"); user.setRole(Role.STUDENT); user.setActivated(true);
         when(users.loadUserByUsername(user.getEmail())).thenAnswer(call -> user);
     }
-    @ParameterizedTest @CsvSource({"POST,faculties","PUT,faculties","DELETE,faculties","POST,degrees","PUT,degrees","DELETE,degrees","POST,batches","PUT,batches","DELETE,batches"})
-    void modificationsRequireSystemAdmin(String method,String resource) throws Exception {
+    @ParameterizedTest @CsvSource({"POST,faculties","PUT,faculties","DELETE,faculties","POST,degrees","PUT,degrees","DELETE,degrees"})
+    void facultyAndDegreeModificationsRequireSystemAdmin(String method,String resource) throws Exception {
         String bearer="Bearer "+jwt.generateToken(user);
         mvc.perform(request(org.springframework.http.HttpMethod.valueOf(method),"/api/v1/"+resource).header("Authorization",bearer)).andExpect(status().isForbidden());
         user.setRole(Role.FACULTY_ADMIN);
         mvc.perform(request(org.springframework.http.HttpMethod.valueOf(method),"/api/v1/"+resource).header("Authorization",bearer)).andExpect(status().isForbidden());
         user.setRole(Role.SYSTEM_ADMIN);
         mvc.perform(request(org.springframework.http.HttpMethod.valueOf(method),"/api/v1/"+resource).header("Authorization",bearer)).andExpect(status().isOk());
+    }
+    @ParameterizedTest @CsvSource({"POST","PUT","DELETE"})
+    void facultyAdminCanManageBatchesAtUrlAuthorizationLayer(String method) throws Exception {
+        String bearer="Bearer "+jwt.generateToken(user);
+        mvc.perform(request(org.springframework.http.HttpMethod.valueOf(method),"/api/v1/batches").header("Authorization",bearer)).andExpect(status().isForbidden());
+        user.setRole(Role.FACULTY_ADMIN);
+        mvc.perform(request(org.springframework.http.HttpMethod.valueOf(method),"/api/v1/batches").header("Authorization",bearer)).andExpect(status().isOk());
+        user.setRole(Role.SYSTEM_ADMIN);
+        mvc.perform(request(org.springframework.http.HttpMethod.valueOf(method),"/api/v1/batches").header("Authorization",bearer)).andExpect(status().isOk());
+    }
+    @Test void appointmentRoutesAreRestrictedByRole() throws Exception {
+        String bearer="Bearer "+jwt.generateToken(user);
+        mvc.perform(post("/api/v1/admin/appoint-faculty-admin").header("Authorization",bearer)).andExpect(status().isForbidden());
+        user.setRole(Role.FACULTY_ADMIN);
+        mvc.perform(post("/api/v1/admin/appoint-faculty-admin").header("Authorization",bearer)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/appoint-rep").header("Authorization",bearer)).andExpect(status().isOk());
+        user.setRole(Role.MAIN_REP);
+        mvc.perform(post("/api/v1/admin/appoint-rep").header("Authorization",bearer)).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/admin/invite-student").header("Authorization",bearer)).andExpect(status().isOk());
+        user.setRole(Role.STUDENT);
+        mvc.perform(post("/api/v1/admin/appoint-rep").header("Authorization",bearer)).andExpect(status().isForbidden());
     }
     @Test void studentCanRead() throws Exception {
         mvc.perform(get("/api/v1/faculties").header("Authorization","Bearer "+jwt.generateToken(user))).andExpect(status().isOk());

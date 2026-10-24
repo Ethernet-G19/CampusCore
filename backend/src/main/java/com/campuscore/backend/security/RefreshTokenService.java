@@ -4,6 +4,7 @@ import com.campuscore.backend.entity.RefreshToken;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.exception.TokenRefreshException;
 import com.campuscore.backend.repository.RefreshTokenRepository;
+import com.campuscore.backend.util.SecurityUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,8 +25,25 @@ public class RefreshTokenService {
         this.refreshTokenRepository = refreshTokenRepository;
     }
 
-    public Optional<RefreshToken> findByToken(String token) {
-        return refreshTokenRepository.findByToken(com.campuscore.backend.util.SecurityUtils.hashToken(token));
+    public Optional<RefreshToken> findByToken(String rawToken) {
+        return refreshTokenRepository.findByTokenHash(SecurityUtils.hashToken(rawToken));
+    }
+
+    public Optional<RefreshToken> findByTokenHash(String tokenHash) {
+        return refreshTokenRepository.findByTokenHash(tokenHash);
+    }
+
+    @Transactional
+    public RefreshToken rotateRefreshToken(String rawToken) {
+        String tokenHash = SecurityUtils.hashToken(rawToken);
+        UUID userId = refreshTokenRepository.findUserIdByTokenHash(tokenHash)
+                .orElseThrow(() -> new TokenRefreshException("redacted", "Refresh token is invalid."));
+
+        refreshTokenRepository.lockUser(userId);
+        RefreshToken currentToken = refreshTokenRepository.findForUpdateByTokenHash(tokenHash)
+                .orElseThrow(() -> new TokenRefreshException("redacted", "Refresh token is invalid."));
+        verifyExpiration(currentToken);
+        return createRefreshToken(currentToken.getUser());
     }
 
     @Transactional
@@ -33,17 +51,17 @@ public class RefreshTokenService {
         if (!user.isEnabled()) {
             throw new IllegalArgumentException("Cannot issue refresh tokens for an inactive user");
         }
+
         refreshTokenRepository.lockUser(user.getId());
         refreshTokenRepository.revokeAllByUser(user);
-        String rawToken = UUID.randomUUID().toString();
 
+        String rawToken = UUID.randomUUID().toString();
         RefreshToken refreshToken = new RefreshToken();
         refreshToken.setUser(user);
-        refreshToken.setToken(com.campuscore.backend.util.SecurityUtils.hashToken(rawToken));
+        refreshToken.setTokenHash(SecurityUtils.hashToken(rawToken));
         refreshToken.setRawToken(rawToken);
         refreshToken.setExpiryDate(Instant.now().plusMillis(refreshTokenDurationMs));
         refreshToken.setRevoked(false);
-
         return refreshTokenRepository.save(refreshToken);
     }
 

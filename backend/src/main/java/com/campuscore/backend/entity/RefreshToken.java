@@ -9,7 +9,7 @@ import java.util.UUID;
 @Entity
 @Table(name = "refresh_tokens",
         uniqueConstraints = {
-                @UniqueConstraint(name = "uq_refresh_token", columnNames = "token")
+                @UniqueConstraint(name = "uq_refresh_token_hash", columnNames = "token_hash")
         })
 public class RefreshToken {
 
@@ -18,15 +18,11 @@ public class RefreshToken {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "token", nullable = false, unique = true, length = 64)
-    // SHA-256 digest only; raw bearer credentials must never be persisted.
-    private String token;
+    @Column(name = "token_hash", nullable = false, unique = true, length = 64)
+    private String tokenHash;
 
     @Transient
     private String rawToken;
-
-    public String getRawToken() { return rawToken; }
-    public void setRawToken(String rawToken) { this.rawToken = rawToken; }
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
@@ -45,9 +41,20 @@ public class RefreshToken {
 
     public void setId(UUID id) { this.id = id; }
 
-    public String getToken() { return token; }
+    public String getTokenHash() { return tokenHash; }
 
-    public void setToken(String token) { this.token = token; }
+    public void setTokenHash(String tokenHash) { this.tokenHash = tokenHash; }
+
+    /**
+     * Backward-compatible alias for tokenHash.
+     */
+    public String getToken() { return tokenHash; }
+
+    public void setToken(String token) { this.tokenHash = token; }
+
+    public String getRawToken() { return rawToken; }
+
+    public void setRawToken(String rawToken) { this.rawToken = rawToken; }
 
     public User getUser() { return user; }
 

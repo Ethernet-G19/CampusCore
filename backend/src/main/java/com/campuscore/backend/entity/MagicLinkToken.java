@@ -4,13 +4,14 @@ import com.campuscore.backend.enums.Role;
 import jakarta.persistence.*;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
 @Entity
 @Table(name = "magic_link_tokens",
         uniqueConstraints = {
-                @UniqueConstraint(name = "uq_magic_link_token", columnNames = "token")
+                @UniqueConstraint(name = "uq_magic_link_token_hash", columnNames = "token_hash")
         })
 public class MagicLinkToken {
 
@@ -19,15 +20,11 @@ public class MagicLinkToken {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "token", nullable = false, unique = true, length = 64)
-    // SHA-256 digest only; raw bearer credentials must never be persisted.
-    private String token;
+    @Column(name = "token_hash", nullable = false, unique = true, length = 64)
+    private String tokenHash;
 
     @Transient
     private String rawToken;
-
-    public String getRawToken() { return rawToken; }
-    public void setRawToken(String rawToken) { this.rawToken = rawToken; }
 
     @Column(name = "email", nullable = false, length = 255)
     private String email;
@@ -59,19 +56,35 @@ public class MagicLinkToken {
     @PrePersist
     protected void onCreate() {
         this.createdAt = Instant.now();
+        if (this.email != null) {
+            this.email = this.email.trim().toLowerCase(Locale.ROOT);
+        }
     }
 
     public UUID getId() { return id; }
 
     public void setId(UUID id) { this.id = id; }
 
-    public String getToken() { return token; }
+    public String getTokenHash() { return tokenHash; }
 
-    public void setToken(String token) { this.token = token; }
+    public void setTokenHash(String tokenHash) { this.tokenHash = tokenHash; }
+
+    /**
+     * Backward-compatible alias for tokenHash.
+     */
+    public String getToken() { return tokenHash; }
+
+    public void setToken(String token) { this.tokenHash = token; }
+
+    public String getRawToken() { return rawToken; }
+
+    public void setRawToken(String rawToken) { this.rawToken = rawToken; }
 
     public String getEmail() { return email; }
 
-    public void setEmail(String email) { this.email = email == null ? null : email.trim().toLowerCase(java.util.Locale.ROOT); }
+    public void setEmail(String email) {
+        this.email = email != null ? email.trim().toLowerCase(Locale.ROOT) : null;
+    }
 
     public Role getAssignedRole() { return assignedRole; }
 

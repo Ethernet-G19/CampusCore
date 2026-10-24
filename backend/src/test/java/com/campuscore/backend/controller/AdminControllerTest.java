@@ -36,6 +36,7 @@ class AdminControllerTest {
     private AdminController adminController;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private static final String FACULTY_ADMIN_EMAIL = "faculty-admin@university.edu";
 
     @BeforeEach
     void setUp() {
@@ -52,16 +53,18 @@ class AdminControllerTest {
         request.setRole(Role.MAIN_REP);
         request.setFacultyId(UUID.randomUUID());
 
-        doNothing().when(magicLinkService).generateAndSendMagicLink(any(AppointRepRequest.class));
+        doNothing().when(magicLinkService)
+                .generateAndSendMagicLink(any(AppointRepRequest.class), eq(FACULTY_ADMIN_EMAIL));
 
         mockMvc.perform(post("/api/v1/admin/appoint-rep")
+                        .principal(() -> FACULTY_ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("success"))
                 .andExpect(jsonPath("$.message").value("Onboarding invitation sent to rep@university.edu"));
 
-        verify(magicLinkService).generateAndSendMagicLink(any(AppointRepRequest.class));
+        verify(magicLinkService).generateAndSendMagicLink(any(AppointRepRequest.class), eq(FACULTY_ADMIN_EMAIL));
     }
 
     @Test
@@ -73,6 +76,7 @@ class AdminControllerTest {
         request.setFacultyId(UUID.randomUUID());
 
         mockMvc.perform(post("/api/v1/admin/appoint-rep")
+                        .principal(() -> FACULTY_ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());
@@ -89,6 +93,7 @@ class AdminControllerTest {
         request.setFacultyId(null);
 
         mockMvc.perform(post("/api/v1/admin/appoint-rep")
+                        .principal(() -> FACULTY_ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());
@@ -96,4 +101,3 @@ class AdminControllerTest {
         verifyNoInteractions(magicLinkService);
     }
 }
-

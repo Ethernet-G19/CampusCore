@@ -12,14 +12,12 @@ import org.springframework.security.core.userdetails.UserDetails;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
 @Entity
-@Table(name = "users",
-        uniqueConstraints = {
-                @UniqueConstraint(name = "uq_user_email", columnNames = "email")
-        })
+@Table(name = "users")
 public class User implements UserDetails {
 
     @Id
@@ -29,7 +27,7 @@ public class User implements UserDetails {
 
     @Email(message = "Must be a valid email address")
     @NotBlank(message = "Email is required")
-    @Column(name = "email", nullable = false, unique = true, length = 255)
+    @Column(name = "email", nullable = false, length = 255)
     private String email;
 
     @Column(name = "password", length = 255)
@@ -78,12 +76,18 @@ public class User implements UserDetails {
         setEmail(this.email);
         this.createdAt = now;
         this.updatedAt = now;
+        if (this.email != null) {
+            this.email = this.email.trim().toLowerCase(Locale.ROOT);
+        }
     }
 
     @PreUpdate
     protected void onUpdate() {
         setEmail(this.email);
         this.updatedAt = Instant.now();
+        if (this.email != null) {
+            this.email = this.email.trim().toLowerCase(Locale.ROOT);
+        }
     }
 
     // --- UserDetails implementation ---
@@ -131,7 +135,9 @@ public class User implements UserDetails {
 
     public String getEmail() { return email; }
 
-    public void setEmail(String email) { this.email = email == null ? null : email.trim().toLowerCase(java.util.Locale.ROOT); }
+    public void setEmail(String email) {
+        this.email = email != null ? email.trim().toLowerCase(Locale.ROOT) : null;
+    }
 
     public void setPassword(String password) { this.password = password; }
 
