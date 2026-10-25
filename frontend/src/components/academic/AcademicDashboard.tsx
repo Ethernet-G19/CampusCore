@@ -158,12 +158,14 @@ export default function AcademicDashboard() {
   };
 
   const handleSaveFaculty = async (dto: FacultyRequestDto) => {
+    console.log("Faculty submission:", { name: dto.name.trim() });
+
     if (editingFaculty) {
       await academicService.updateFaculty(editingFaculty.id, dto);
-      showToast(`Faculty "${dto.name}" updated successfully on live API.`);
+      showToast(`Faculty "${dto.name}" updated successfully.`);
     } else {
       await academicService.createFaculty(dto);
-      showToast(`Faculty "${dto.name}" created successfully on live API.`);
+      showToast(`Faculty "${dto.name}" created successfully.`);
     }
     await refreshData();
   };
@@ -176,7 +178,7 @@ export default function AcademicDashboard() {
       name: faculty.name,
       warningText:
         childDegrees.length > 0
-          ? `Warning: Deleting this faculty will cascade-delete ${childDegrees.length} linked degree program(s) and their student batches.`
+          ? `This faculty has ${childDegrees.length} linked degree program(s). Deletion may be blocked while linked records exist.`
           : undefined,
     });
     setDeleteModalOpen(true);
@@ -190,12 +192,17 @@ export default function AcademicDashboard() {
   };
 
   const handleSaveDegree = async (dto: DegreeRequestDto) => {
+    console.log("Degree submission:", {
+      name: dto.name.trim(),
+      facultyId: dto.facultyId,
+    });
+
     if (editingDegree) {
       await academicService.updateDegree(editingDegree.id, dto);
-      showToast(`Degree "${dto.name}" updated successfully on live API.`);
+      showToast(`Degree "${dto.name}" updated successfully.`);
     } else {
       await academicService.createDegree(dto);
-      showToast(`Degree "${dto.name}" created successfully on live API.`);
+      showToast(`Degree "${dto.name}" created successfully.`);
     }
     await refreshData();
   };
@@ -208,7 +215,7 @@ export default function AcademicDashboard() {
       name: degree.name,
       warningText:
         childBatches.length > 0
-          ? `Warning: Deleting this degree will also remove ${childBatches.length} associated student batch(es).`
+          ? `This degree has ${childBatches.length} associated batch(es). Deletion may be blocked while linked records exist.`
           : undefined,
     });
     setDeleteModalOpen(true);
@@ -222,12 +229,18 @@ export default function AcademicDashboard() {
   };
 
   const handleSaveBatch = async (dto: BatchRequestDto) => {
+    console.log("Batch submission:", {
+      name: dto.name.trim(),
+      year: dto.year.trim(),
+      degreeId: dto.degreeId,
+    });
+
     if (editingBatch) {
       await academicService.updateBatch(editingBatch.id, dto);
-      showToast(`Batch "${dto.name}" updated successfully on live API.`);
+      showToast(`Batch "${dto.name}" updated successfully.`);
     } else {
       await academicService.createBatch(dto);
-      showToast(`Batch "${dto.name}" created successfully on live API.`);
+      showToast(`Batch "${dto.name}" created successfully.`);
     }
     await refreshData();
   };
@@ -396,93 +409,90 @@ export default function AcademicDashboard() {
                 {(currentTab === "faculties" ||
                   currentTab === "degrees" ||
                   currentTab === "batches") && (
-                  <div className="space-y-6">
-                    {/* Sub-navigation bar for Academic Hierarchy */}
-                    <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-                      <button
-                        onClick={() => setCurrentTab("faculties")}
-                        className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                          currentTab === "faculties"
+                    <div className="space-y-6">
+                      {/* Sub-navigation bar for Academic Hierarchy */}
+                      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+                        <button
+                          onClick={() => setCurrentTab("faculties")}
+                          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${currentTab === "faculties"
                             ? "bg-[#007b8a] text-white shadow-sm"
                             : "text-slate-600 hover:text-slate-900 bg-white border border-slate-200"
-                        }`}
-                      >
-                        Faculty Directory ({faculties.length})
-                      </button>
+                            }`}
+                        >
+                          Faculty Directory ({faculties.length})
+                        </button>
 
-                      <button
-                        onClick={() => setCurrentTab("degrees")}
-                        className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                          currentTab === "degrees"
+                        <button
+                          onClick={() => setCurrentTab("degrees")}
+                          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${currentTab === "degrees"
                             ? "bg-[#007b8a] text-white shadow-sm"
                             : "text-slate-600 hover:text-slate-900 bg-white border border-slate-200"
-                        }`}
-                      >
-                        Degree Programs ({degrees.length})
-                      </button>
+                            }`}
+                        >
+                          Degree Programs ({degrees.length})
+                        </button>
 
-                      <button
-                        onClick={() => setCurrentTab("batches")}
-                        className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                          currentTab === "batches"
+                        <button
+                          onClick={() => setCurrentTab("batches")}
+                          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${currentTab === "batches"
                             ? "bg-[#007b8a] text-white shadow-sm"
                             : "text-slate-600 hover:text-slate-900 bg-white border border-slate-200"
-                        }`}
-                      >
-                        Student Batches ({batches.length})
-                      </button>
+                            }`}
+                        >
+                          Student Batches ({batches.length})
+                        </button>
+                      </div>
+
+                      {currentTab === "faculties" && (
+                        <FacultyTable
+                          faculties={faculties}
+                          onAdd={() => handleOpenFacultyModal()}
+                          onEdit={(f) => handleOpenFacultyModal(f)}
+                          onDelete={handleDeleteFacultyClick}
+                          onViewDegrees={handleViewDegreesForFaculty}
+                        />
+                      )}
+
+                      {currentTab === "degrees" && (
+                        <DegreeTable
+                          degrees={degrees}
+                          faculties={faculties}
+                          selectedFacultyId={selectedFacultyFilter}
+                          onFilterFaculty={setSelectedFacultyFilter}
+                          onAdd={() =>
+                            handleOpenDegreeModal(
+                              undefined,
+                              selectedFacultyFilter !== "ALL"
+                                ? selectedFacultyFilter
+                                : undefined
+                            )
+                          }
+                          onEdit={(d) => handleOpenDegreeModal(d)}
+                          onDelete={handleDeleteDegreeClick}
+                          onViewBatches={handleViewBatchesForDegree}
+                        />
+                      )}
+
+                      {currentTab === "batches" && (
+                        <BatchTable
+                          batches={batches}
+                          degrees={degrees}
+                          selectedDegreeId={selectedDegreeFilter}
+                          onFilterDegree={setSelectedDegreeFilter}
+                          onAdd={() =>
+                            handleOpenBatchModal(
+                              undefined,
+                              selectedDegreeFilter !== "ALL"
+                                ? selectedDegreeFilter
+                                : undefined
+                            )
+                          }
+                          onEdit={(b) => handleOpenBatchModal(b)}
+                          onDelete={handleDeleteBatchClick}
+                        />
+                      )}
                     </div>
-
-                    {currentTab === "faculties" && (
-                      <FacultyTable
-                        faculties={faculties}
-                        onAdd={() => handleOpenFacultyModal()}
-                        onEdit={(f) => handleOpenFacultyModal(f)}
-                        onDelete={handleDeleteFacultyClick}
-                        onViewDegrees={handleViewDegreesForFaculty}
-                      />
-                    )}
-
-                    {currentTab === "degrees" && (
-                      <DegreeTable
-                        degrees={degrees}
-                        faculties={faculties}
-                        selectedFacultyId={selectedFacultyFilter}
-                        onFilterFaculty={setSelectedFacultyFilter}
-                        onAdd={() =>
-                          handleOpenDegreeModal(
-                            undefined,
-                            selectedFacultyFilter !== "ALL"
-                              ? selectedFacultyFilter
-                              : undefined
-                          )
-                        }
-                        onEdit={(d) => handleOpenDegreeModal(d)}
-                        onDelete={handleDeleteDegreeClick}
-                        onViewBatches={handleViewBatchesForDegree}
-                      />
-                    )}
-
-                    {currentTab === "batches" && (
-                      <BatchTable
-                        batches={batches}
-                        degrees={degrees}
-                        selectedDegreeId={selectedDegreeFilter}
-                        onFilterDegree={setSelectedDegreeFilter}
-                        onAdd={() =>
-                          handleOpenBatchModal(
-                            undefined,
-                            selectedDegreeFilter !== "ALL"
-                              ? selectedDegreeFilter
-                              : undefined
-                          )
-                        }
-                        onEdit={(b) => handleOpenBatchModal(b)}
-                        onDelete={handleDeleteBatchClick}
-                      />
-                    )}
-                  </div>
-                )}
+                  )}
 
                 {/* 3. Link Dispatcher (D-A3) */}
                 {currentTab === "dispatcher" && (
