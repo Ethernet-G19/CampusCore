@@ -4,17 +4,13 @@ UPDATE users SET email = LOWER(BTRIM(email));
 UPDATE magic_link_tokens SET email = LOWER(BTRIM(email));
 ALTER TABLE users ADD CONSTRAINT ck_users_role CHECK (role IN ('SYSTEM_ADMIN','FACULTY_ADMIN','MAIN_REP','SUB_REP','STUDENT'));
 ALTER TABLE magic_link_tokens ADD CONSTRAINT ck_magic_role CHECK (assigned_role IN ('SYSTEM_ADMIN','FACULTY_ADMIN','MAIN_REP','SUB_REP','STUDENT'));
-DROP TYPE IF EXISTS user_role;
+DROP TYPE user_role;
 
--- Hash any legacy raw credentials, but retain already-hashed values.
-UPDATE refresh_tokens
-SET token_hash = encode(sha256(convert_to(token_hash, 'UTF8')), 'hex')
-WHERE token_hash !~ '^[0-9a-f]{64}$';
-UPDATE magic_link_tokens
-SET token_hash = encode(sha256(convert_to(token_hash, 'UTF8')), 'hex')
-WHERE token_hash !~ '^[0-9a-f]{64}$';
-ALTER TABLE refresh_tokens ALTER COLUMN token_hash TYPE VARCHAR(64);
-ALTER TABLE magic_link_tokens ALTER COLUMN token_hash TYPE VARCHAR(64);
+-- PostgreSQL built-in SHA-256 preserves the validity of existing issued tokens.
+UPDATE refresh_tokens SET token = encode(sha256(convert_to(token, 'UTF8')), 'hex');
+UPDATE magic_link_tokens SET token = encode(sha256(convert_to(token, 'UTF8')), 'hex');
+ALTER TABLE refresh_tokens ALTER COLUMN token TYPE VARCHAR(64);
+ALTER TABLE magic_link_tokens ALTER COLUMN token TYPE VARCHAR(64);
 
 -- Retain token history, allowing only one active refresh token per user.
 WITH ranked AS (

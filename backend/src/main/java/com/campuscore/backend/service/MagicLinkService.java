@@ -78,6 +78,11 @@ public class MagicLinkService {
                 && (actor.getBatch() == null || !actor.getBatch().getId().equals(batch.getId()))) {
             throw new AccessDeniedException("Main Reps can appoint Sub Reps only in their assigned batch.");
         }
+        if (targetRole == Role.SUB_REP
+                && !userRepository.existsByEmailIgnoreCaseAndRoleAndBatch_Id(
+                request.getEmail().trim(), Role.STUDENT, batch.getId())) {
+            throw new AccessDeniedException("Sub Reps must be selected from students in your assigned batch.");
+        }
 
         createAndSend(request.getEmail(), targetRole, faculty, batch);
     }

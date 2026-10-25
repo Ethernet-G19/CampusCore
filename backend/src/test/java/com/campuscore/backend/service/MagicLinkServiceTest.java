@@ -88,6 +88,8 @@ class MagicLinkServiceTest {
         authorize(Role.MAIN_REP, faculty, batch);
         when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
         when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
+        when(userRepository.existsByEmailIgnoreCaseAndRoleAndBatch_Id(
+                "subrep@university.edu", Role.STUDENT, batch.getId())).thenReturn(true);
 
         magicLinkService.generateAndSendMagicLink(
                 request("subrep@university.edu", Role.SUB_REP, faculty, batch), ACTOR_EMAIL);
@@ -107,6 +109,16 @@ class MagicLinkServiceTest {
     }
 
     @Test
+    void mainRepAppointmentRequiresBatch() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
+
+        assertThrows(AccessDeniedException.class, () -> magicLinkService.generateAndSendMagicLink(
+                request("rep@university.edu", Role.MAIN_REP, faculty, null), ACTOR_EMAIL));
+        verifyNoInteractions(magicLinkTokenRepository, mailSender);
+    }
+
+    @Test
     void mainRepCannotAppointSubRepToAnotherBatch() {
         authorize(Role.MAIN_REP, faculty, batch);
         when(facultyRepository.findById(otherFaculty.getId())).thenReturn(Optional.of(otherFaculty));
@@ -114,6 +126,19 @@ class MagicLinkServiceTest {
 
         assertThrows(AccessDeniedException.class, () -> magicLinkService.generateAndSendMagicLink(
                 request("subrep@university.edu", Role.SUB_REP, otherFaculty, otherBatch), ACTOR_EMAIL));
+        verifyNoInteractions(magicLinkTokenRepository, mailSender);
+    }
+
+    @Test
+    void mainRepCannotAppointSomeoneWhoIsNotAStudentInTheirBatch() {
+        authorize(Role.MAIN_REP, faculty, batch);
+        when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
+        when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
+        when(userRepository.existsByEmailIgnoreCaseAndRoleAndBatch_Id(
+                "outsider@university.edu", Role.STUDENT, batch.getId())).thenReturn(false);
+
+        assertThrows(AccessDeniedException.class, () -> magicLinkService.generateAndSendMagicLink(
+                request("outsider@university.edu", Role.SUB_REP, faculty, batch), ACTOR_EMAIL));
         verifyNoInteractions(magicLinkTokenRepository, mailSender);
     }
 
