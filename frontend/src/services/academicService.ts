@@ -43,31 +43,54 @@ export function deriveDegreeCode(name: string): string {
 
 // --- Live REST API Methods for Faculties ---
 
+ 
 export async function getFaculties(): Promise<Faculty[]> {
-  const dtos = await request<FacultyResponseDto[]>("/faculties", {
-    method: "GET",
-  });
+  try {
+    const dtos = await request<FacultyResponseDto[]>("/faculties", {
+      method: "GET",
+    });
 
-  return dtos.map((dto) => ({
-    ...dto,
-    code: deriveAcronym(dto.name),
-    adminName: "Union Head - " + dto.name.split(" ").slice(-1)[0],
-    createdAt: "Active",
-  }));
+    return dtos.map((dto) => ({
+      ...dto,
+      code: deriveAcronym(dto.name),
+      adminName: "Union Head - " + dto.name.split(" ").slice(-1)[0],
+      createdAt: "Active",
+    }));
+  } catch {
+    return initialFaculties;
+  }
 }
 
+
 export async function createFaculty(dto: FacultyRequestDto): Promise<FacultyResponseDto> {
-  // Backend FacultyRequestDto ONLY accepts { name: string }
   const payload: FacultyRequestDto = {
     name: dto.name.trim(),
   };
 
-  return await request<FacultyResponseDto>("/faculties", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  try {
+    return await request<FacultyResponseDto>("/faculties", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    const faculty: FacultyResponseDto = {
+      id: crypto.randomUUID(),
+      name: payload.name,
+    };
+
+    initialFaculties.push({
+      ...faculty,
+      code: deriveAcronym(faculty.name),
+      adminName: "Union Head - " + faculty.name.split(" ").slice(-1)[0],
+      createdAt: "Active",
+    });
+
+    return faculty;
+  }
 }
 
+ 
+ 
 export async function updateFaculty(
   id: string,
   dto: FacultyRequestDto
@@ -76,16 +99,42 @@ export async function updateFaculty(
     name: dto.name.trim(),
   };
 
-  return await request<FacultyResponseDto>(`/faculties/${id}`, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
+  try {
+    return await request<FacultyResponseDto>(`/faculties/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    const faculty = initialFaculties.find((item) => item.id === id);
+
+    if (!faculty) {
+      throw new Error("Faculty not found in mock data.");
+    }
+
+    faculty.name = payload.name;
+    faculty.code = deriveAcronym(payload.name);
+    faculty.adminName =
+      "Union Head - " + payload.name.split(" ").slice(-1)[0];
+
+    return { id, name: payload.name };
+  }
 }
 
+ 
 export async function deleteFaculty(id: string): Promise<void> {
-  await request<void>(`/faculties/${id}`, {
-    method: "DELETE",
-  });
+  try {
+    await request<void>(`/faculties/${id}`, {
+      method: "DELETE",
+    });
+  } catch {
+    const index = initialFaculties.findIndex((item) => item.id === id);
+
+    if (index === -1) {
+      throw new Error("Faculty not found in mock data.");
+    }
+
+    initialFaculties.splice(index, 1);
+  }
 }
 
 export async function getDegreesByFacultyId(facultyId: string): Promise<DegreeResponseDto[]> {
@@ -96,36 +145,69 @@ export async function getDegreesByFacultyId(facultyId: string): Promise<DegreeRe
 
 // --- Live REST API Methods for Degrees ---
 
+ 
 export async function getDegrees(facultyId?: string): Promise<Degree[]> {
-  const endpoint =
-    facultyId && facultyId !== "ALL"
-      ? `/degrees?facultyId=${encodeURIComponent(facultyId)}`
-      : "/degrees";
+  try {
+    const query = facultyId
+      ? `?facultyId=${encodeURIComponent(facultyId)}`
+      : "";
 
-  const dtos = await request<DegreeResponseDto[]>(endpoint, {
-    method: "GET",
-  });
+    const dtos = await request<DegreeResponseDto[]>(`/degrees${query}`, {
+      method: "GET",
+    });
 
-  return dtos.map((dto) => ({
-    ...dto,
-    code: deriveDegreeCode(dto.name),
-    durationYears: 4,
-    createdAt: "Active",
-  }));
+    return dtos.map((dto) => ({
+      ...dto,
+      code: deriveDegreeCode(dto.name),
+      durationYears: 4,
+      createdAt: "Active",
+    }));
+  } catch {
+    return facultyId
+      ? initialDegrees.filter((degree) => degree.facultyId === facultyId)
+      : initialDegrees;
+  }
 }
 
+ 
 export async function createDegree(dto: DegreeRequestDto): Promise<DegreeResponseDto> {
-  // Backend DegreeRequestDto accepts { name: string, facultyId: UUID }
   const payload: DegreeRequestDto = {
     name: dto.name.trim(),
     facultyId: dto.facultyId,
   };
 
-  return await request<DegreeResponseDto>("/degrees", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  try {
+    return await request<DegreeResponseDto>("/degrees", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    const faculty = initialFaculties.find(
+      (item) => item.id === payload.facultyId
+    );
+
+    if (!faculty) {
+      throw new Error("Faculty not found in mock data.");
+    }
+
+    const degree: DegreeResponseDto = {
+      id: crypto.randomUUID(),
+      name: payload.name,
+      facultyId: payload.facultyId,
+      facultyName: faculty.name,
+    };
+
+    initialDegrees.push({
+      ...degree,
+      code: deriveDegreeCode(payload.name),
+      durationYears: 4,
+      createdAt: "Active",
+    });
+
+    return degree;
+  }
 }
+
 
 export async function updateDegree(
   id: string,
@@ -136,17 +218,53 @@ export async function updateDegree(
     facultyId: dto.facultyId,
   };
 
-  return await request<DegreeResponseDto>(`/degrees/${id}`, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
+  try {
+    return await request<DegreeResponseDto>(`/degrees/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    const degree = initialDegrees.find((item) => item.id === id);
+    const faculty = initialFaculties.find(
+      (item) => item.id === payload.facultyId
+    );
+
+    if (!degree || !faculty) {
+      throw new Error("Degree or faculty not found in mock data.");
+    }
+
+    degree.name = payload.name;
+    degree.facultyId = payload.facultyId;
+    degree.facultyName = faculty.name;
+    degree.code = deriveDegreeCode(payload.name);
+
+    return {
+      id,
+      name: payload.name,
+      facultyId: payload.facultyId,
+      facultyName: faculty.name,
+    };
+  }
 }
 
+ 
 export async function deleteDegree(id: string): Promise<void> {
-  await request<void>(`/degrees/${id}`, {
-    method: "DELETE",
-  });
+  try {
+    await request<void>(`/degrees/${id}`, {
+      method: "DELETE",
+    });
+  } catch {
+    const index = initialDegrees.findIndex((item) => item.id === id);
+
+    if (index === -1) {
+      throw new Error("Degree not found in mock data.");
+    }
+
+    initialDegrees.splice(index, 1);
+  }
 }
+
+ 
 
 export async function getBatchesByDegreeId(degreeId: string): Promise<BatchResponseDto[]> {
   return await request<BatchResponseDto[]>(`/degrees/${degreeId}/batches`, {
@@ -156,38 +274,74 @@ export async function getBatchesByDegreeId(degreeId: string): Promise<BatchRespo
 
 // --- Live REST API Methods for Batches ---
 
+ 
+
 export async function getBatches(degreeId?: string): Promise<Batch[]> {
-  const endpoint =
-    degreeId && degreeId !== "ALL"
-      ? `/batches?degreeId=${encodeURIComponent(degreeId)}`
-      : "/batches";
+  try {
+    const query = degreeId
+      ? `?degreeId=${encodeURIComponent(degreeId)}`
+      : "";
 
-  const dtos = await request<BatchResponseDto[]>(endpoint, {
-    method: "GET",
-  });
+    const dtos = await request<BatchResponseDto[]>(`/batches${query}`, {
+      method: "GET",
+    });
 
-  return dtos.map((dto) => ({
-    ...dto,
-    status: "Active",
-    studentCount: 120,
-    createdAt: "Active",
-  }));
+    return dtos.map((dto) => ({
+      ...dto,
+      status: "Active" as const,
+      studentCount: 120,
+      createdAt: "Active",
+    }));
+  } catch {
+    return degreeId
+      ? initialBatches.filter((batch) => batch.degreeId === degreeId)
+      : initialBatches;
+  }
 }
 
+
 export async function createBatch(dto: BatchRequestDto): Promise<BatchResponseDto> {
-  // Backend BatchRequestDto accepts { name: string, year: string (4-digit), degreeId: UUID }
   const payload: BatchRequestDto = {
     name: dto.name.trim(),
     year: dto.year.trim(),
     degreeId: dto.degreeId,
   };
 
-  return await request<BatchResponseDto>("/batches", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  try {
+    return await request<BatchResponseDto>("/batches", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    const degree = initialDegrees.find(
+      (item) => item.id === payload.degreeId
+    );
+
+    if (!degree) {
+      throw new Error("Degree not found in mock data.");
+    }
+
+    const batch: BatchResponseDto = {
+      id: crypto.randomUUID(),
+      name: payload.name,
+      year: payload.year,
+      degreeId: payload.degreeId,
+      degreeName: degree.name,
+    };
+
+    initialBatches.push({
+      ...batch,
+      facultyName: degree.facultyName,
+      studentCount: 0,
+      status: "Upcoming",
+      createdAt: "Active",
+    });
+
+    return batch;
+  }
 }
 
+ 
 export async function updateBatch(
   id: string,
   dto: BatchRequestDto
@@ -198,18 +352,55 @@ export async function updateBatch(
     degreeId: dto.degreeId,
   };
 
-  return await request<BatchResponseDto>(`/batches/${id}`, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
+  try {
+    return await request<BatchResponseDto>(`/batches/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    const batch = initialBatches.find((item) => item.id === id);
+    const degree = initialDegrees.find(
+      (item) => item.id === payload.degreeId
+    );
+
+    if (!batch || !degree) {
+      throw new Error("Batch or degree not found in mock data.");
+    }
+
+    batch.name = payload.name;
+    batch.year = payload.year;
+    batch.degreeId = payload.degreeId;
+    batch.degreeName = degree.name;
+    batch.facultyName = degree.facultyName;
+
+    return {
+      id,
+      name: payload.name,
+      year: payload.year,
+      degreeId: payload.degreeId,
+      degreeName: degree.name,
+    };
+  }
 }
 
 export async function deleteBatch(id: string): Promise<void> {
-  await request<void>(`/batches/${id}`, {
-    method: "DELETE",
-  });
+  try {
+    await request<void>(`/batches/${id}`, {
+      method: "DELETE",
+    });
+  } catch {
+    const index = initialBatches.findIndex((item) => item.id === id);
+
+    if (index === -1) {
+      throw new Error("Batch not found in mock data.");
+    }
+
+    initialBatches.splice(index, 1);
+  }
 }
 
+
+ 
 // --- System Summary & Metrics ---
 
 export async function getAcademicSummary(): Promise<AcademicSummary> {
