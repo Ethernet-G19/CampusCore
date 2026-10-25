@@ -15,11 +15,19 @@ export default function AuthenticationPage() {
     const token = searchParams.get('token');
 
     if (token) {
-      // Store token in cookies for the middleware route guard
-      document.cookie = `campuscore_token=${token}; path=/; max-age=86400; SameSite=Strict`;
+      // Instantly hide the token from the browser address bar
+      window.history.replaceState(null, '', '/auth/login');
       
-      // Redirect to the protected dashboard
-      router.push('/dashboard');
+      // Send the token to our secure server route
+      fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      }).then((res) => {
+        if (res.ok) {
+          router.push('/dashboard');
+        }
+      });
     }
   }, [searchParams, router]);
 
@@ -272,14 +280,14 @@ export default function AuthenticationPage() {
       {view === 'forgot-password' && (
         <div className="space-y-6">
           <div className="space-y-2">
-            <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-              Forgot Password?
-            </h2>
-            <p className="text-xs text-slate-500 leading-relaxed font-normal">
-              Enter your official university email. If your account exists, we'll
-              send a secure password reset link.
-            </p>
-          </div>
+  <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">
+    Forgot Password?
+  </h2>
+  <p className="text-xs text-slate-500 leading-relaxed font-normal">
+    Enter your official university email. If your account exists, we&apos;ll
+    send a secure password reset link.
+  </p>
+</div>
 
           {resetSuccess ? (
             <div className="p-4 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs space-y-2">

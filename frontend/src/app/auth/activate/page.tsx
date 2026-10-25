@@ -44,11 +44,10 @@ export default function ActivatePage() {
     setTimeout(() => {
       setIsSubmitting(false);
       setIsActivated(true);
-      document.cookie = 'campuscore_token=mock_session_token; path=/; max-age=86400; SameSite=Lax';
 
-      // Automatically sign them in after viewing confirmation
+      // Securely route them to the login page to authenticate properly
       setTimeout(() => {
-        router.push('/dashboard');
+        router.push('/auth/login');
       }, 1800);
     }, 600);
   };
