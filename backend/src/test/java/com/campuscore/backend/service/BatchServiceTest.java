@@ -5,13 +5,17 @@ import com.campuscore.backend.dto.BatchResponseDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
+import com.campuscore.backend.entity.User;
+import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.DuplicateResourceException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.DegreeRepository;
-import org.junit.jupiter.api.DisplayName;
+import com.campuscore.backend.repository.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.security.access.AccessDeniedException;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -27,89 +31,114 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class BatchServiceTest {
 
-    @Mock
-    private BatchRepository batchRepository;
+    private static final String ACTOR_EMAIL = "manager@campus.edu";
 
-    @Mock
-    private DegreeRepository degreeRepository;
+    @Mock private BatchRepository batchRepository;
+    @Mock private DegreeRepository degreeRepository;
+    @Mock private UserRepository userRepository;
+    @InjectMocks private BatchService batchService;
 
-    @InjectMocks
-    private BatchService batchService;
+    private Faculty faculty;
+    private Faculty otherFaculty;
+    private Degree degree;
+    private Degree otherDegree;
 
-    @Test
-    @DisplayName("Create batch should succeed when degree exists and name is unique in degree")
-    void createBatch_Success() {
-        UUID degreeId = UUID.randomUUID();
-        Faculty faculty = new Faculty("Computing");
-        Degree degree = new Degree(degreeId, "SE", faculty);
-        BatchRequestDto dto = new BatchRequestDto("Batch 2024", "2024", degreeId);
-        Batch savedBatch = new Batch(UUID.randomUUID(), "Batch 2024", "2024", degree);
-
-        when(degreeRepository.findById(degreeId)).thenReturn(Optional.of(degree));
-        when(batchRepository.existsByNameIgnoreCaseAndDegreeId("Batch 2024", degreeId)).thenReturn(false);
-        when(batchRepository.save(any(Batch.class))).thenReturn(savedBatch);
-
-        BatchResponseDto response = batchService.createBatch(dto);
-
-        assertNotNull(response);
-        assertEquals("Batch 2024", response.getName());
-        assertEquals("2024", response.getYear());
-        assertEquals(degreeId, response.getDegreeId());
-        assertEquals("SE", response.getDegreeName());
+    @BeforeEach
+    void setUp() {
+        faculty = new Faculty(UUID.randomUUID(), "Computing");
+        otherFaculty = new Faculty(UUID.randomUUID(), "Science");
+        degree = new Degree(UUID.randomUUID(), "Software Engineering", faculty);
+        otherDegree = new Degree(UUID.randomUUID(), "Physics", otherFaculty);
     }
 
     @Test
-    @DisplayName("Create batch should throw ResourceNotFoundException when degree not found")
-    void createBatch_DegreeNotFound() {
-        UUID degreeId = UUID.randomUUID();
-        BatchRequestDto dto = new BatchRequestDto("Batch 2024", "2024", degreeId);
+    void systemAdminCanCreateBatch() {
+        authorize(Role.SYSTEM_ADMIN, null, null);
+        when(degreeRepository.findById(degree.getId())).thenReturn(Optional.of(degree));
+        when(batchRepository.existsByNameIgnoreCaseAndDegreeId("2025 Intake", degree.getId())).thenReturn(false);
+        Batch saved = new Batch(UUID.randomUUID(), "2025 Intake", "2025", degree);
+        when(batchRepository.save(any(Batch.class))).thenReturn(saved);
 
-        when(degreeRepository.findById(degreeId)).thenReturn(Optional.empty());
+        BatchResponseDto response = batchService.createBatch(
+                new BatchRequestDto("2025 Intake", "2025", degree.getId()), ACTOR_EMAIL);
 
-        assertThrows(ResourceNotFoundException.class, () -> batchService.createBatch(dto));
+        assertEquals("2025 Intake", response.getName());
+        assertEquals(degree.getId(), response.getDegreeId());
+    }
+
+    @Test
+    void facultyAdminCanCreateBatchOnlyInOwnFaculty() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        when(degreeRepository.findById(degree.getId())).thenReturn(Optional.of(degree));
+        when(batchRepository.existsByNameIgnoreCaseAndDegreeId("2025 Intake", degree.getId())).thenReturn(false);
+        when(batchRepository.save(any(Batch.class))).thenAnswer(call -> call.getArgument(0));
+
+        BatchResponseDto response = batchService.createBatch(
+                new BatchRequestDto("2025 Intake", "2025", degree.getId()), ACTOR_EMAIL);
+
+        assertEquals(degree.getId(), response.getDegreeId());
+
+        when(degreeRepository.findById(otherDegree.getId())).thenReturn(Optional.of(otherDegree));
+        assertThrows(AccessDeniedException.class, () -> batchService.createBatch(
+                new BatchRequestDto("Other Batch", "2025", otherDegree.getId()), ACTOR_EMAIL));
+        verify(batchRepository, never()).save(argThat(batch -> batch.getDegree().equals(otherDegree)));
+    }
+
+    @Test
+    void missingDegreeIsReported() {
+        authorize(Role.SYSTEM_ADMIN, null, null);
+        UUID missingId = UUID.randomUUID();
+        when(degreeRepository.findById(missingId)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> batchService.createBatch(
+                new BatchRequestDto("2025 Intake", "2025", missingId), ACTOR_EMAIL));
         verify(batchRepository, never()).save(any(Batch.class));
     }
 
     @Test
-    @DisplayName("Create batch should throw DuplicateResourceException on duplicate name in degree")
-    void createBatch_DuplicateName() {
-        UUID degreeId = UUID.randomUUID();
-        Faculty faculty = new Faculty("Computing");
-        Degree degree = new Degree(degreeId, "SE", faculty);
-        BatchRequestDto dto = new BatchRequestDto("Batch 2024", "2024", degreeId);
+    void duplicateBatchNameIsRejected() {
+        authorize(Role.SYSTEM_ADMIN, null, null);
+        when(degreeRepository.findById(degree.getId())).thenReturn(Optional.of(degree));
+        when(batchRepository.existsByNameIgnoreCaseAndDegreeId("2025 Intake", degree.getId())).thenReturn(true);
 
-        when(degreeRepository.findById(degreeId)).thenReturn(Optional.of(degree));
-        when(batchRepository.existsByNameIgnoreCaseAndDegreeId("Batch 2024", degreeId)).thenReturn(true);
-
-        assertThrows(DuplicateResourceException.class, () -> batchService.createBatch(dto));
+        assertThrows(DuplicateResourceException.class, () -> batchService.createBatch(
+                new BatchRequestDto("2025 Intake", "2025", degree.getId()), ACTOR_EMAIL));
         verify(batchRepository, never()).save(any(Batch.class));
     }
 
     @Test
-    @DisplayName("Get all batches with degreeId filter")
-    void getAllBatches_WithFilter() {
-        UUID degreeId = UUID.randomUUID();
-        Faculty faculty = new Faculty("Computing");
-        Degree degree = new Degree(degreeId, "SE", faculty);
-        Batch b1 = new Batch(UUID.randomUUID(), "Batch 2024", "2024", degree);
+    void facultyAdminCannotUpdateBatchIntoAnotherFaculty() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        Batch existing = new Batch(UUID.randomUUID(), "2024 Intake", "2024", degree);
+        when(batchRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+        when(degreeRepository.findById(otherDegree.getId())).thenReturn(Optional.of(otherDegree));
 
-        when(degreeRepository.existsById(degreeId)).thenReturn(true);
-        when(batchRepository.findByDegreeId(degreeId)).thenReturn(List.of(b1));
-
-        List<BatchResponseDto> results = batchService.getAllBatches(degreeId);
-
-        assertEquals(1, results.size());
-        assertEquals("Batch 2024", results.get(0).getName());
+        assertThrows(AccessDeniedException.class, () -> batchService.updateBatch(existing.getId(),
+                new BatchRequestDto("Moved Batch", "2025", otherDegree.getId()), ACTOR_EMAIL));
+        verify(batchRepository, never()).save(any(Batch.class));
     }
 
     @Test
-    @DisplayName("Delete batch should succeed when batch exists")
-    void deleteBatch_Success() {
-        UUID id = UUID.randomUUID();
-        when(batchRepository.existsById(id)).thenReturn(true);
+    void facultyAdminListsOnlyOwnFacultyBatches() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        Batch ownBatch = new Batch(UUID.randomUUID(), "2025 Intake", "2025", degree);
+        when(batchRepository.findByDegree_Faculty_Id(faculty.getId())).thenReturn(List.of(ownBatch));
 
-        batchService.deleteBatch(id);
+        List<BatchResponseDto> result = batchService.getAllBatches(null, ACTOR_EMAIL);
 
-        verify(batchRepository).deleteById(id);
+        assertEquals(1, result.size());
+        assertEquals(degree.getId(), result.getFirst().getDegreeId());
+        verify(batchRepository).findByDegree_Faculty_Id(faculty.getId());
+        verify(batchRepository, never()).findAll();
+    }
+
+    private void authorize(Role role, Faculty assignedFaculty, Batch assignedBatch) {
+        User actor = new User();
+        actor.setEmail(ACTOR_EMAIL);
+        actor.setRole(role);
+        actor.setFaculty(assignedFaculty);
+        actor.setBatch(assignedBatch);
+        when(userRepository.findWithOrganizationByEmailIgnoreCase(ACTOR_EMAIL))
+                .thenReturn(Optional.of(actor));
     }
 }
