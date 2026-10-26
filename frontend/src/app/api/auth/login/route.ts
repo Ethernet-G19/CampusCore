@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
+import { jwtVerify } from 'jose';
 
-// Point to the Spring Boot backend defined in Ticket 3
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080';
+const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET);
 
 export async function POST(request: Request) {
   try {
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
 
-    // 1. Forward credentials to the real CampusCore Spring Boot API
+    // Forward credentials to the real Spring Boot API
     const backendRes = await fetch(`${BACKEND_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -19,22 +20,40 @@ export async function POST(request: Request) {
     });
 
     if (!backendRes.ok) {
+      // Differentiate between bad credentials (401) and server errors (500)
+      const status = backendRes.status === 401 || backendRes.status === 403 ? 401 : 500;
       return NextResponse.json(
         { error: 'Invalid credentials or account disabled' },
-        { status: backendRes.status === 401 ? 401 : 500 }
+        { status }
       );
     }
 
-    // 2. Extract the actual JWT and role issued by the backend
     const data = await backendRes.json();
+    const token = data.token;
 
-    return NextResponse.json({ 
+    // Verify token server-side to extract the role and exact expiration time
+    const { payload } = await jwtVerify(token, JWT_SECRET);
+    
+    // Return ONLY the role to the browser for routing purposes (Issue 4)
+    const response = NextResponse.json({ 
       success: true, 
-      token: data.token, 
-      role: data.role 
+      role: payload.role 
     });
 
-  } catch  {
+    // Establish secure session cookie (Issue 1, Issue 2, Issue 5)
+    response.cookies.set({
+      name: 'campuscore_token',
+      value: token,
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      expires: new Date((payload.exp as number) * 1000),
+      path: '/',
+    });
+
+    return response;
+
+  } catch {
     return NextResponse.json({ error: 'Authentication service unavailable' }, { status: 500 });
   }
 }
