@@ -14,7 +14,6 @@ import {
   AcademicSummary,
 } from "@/types/academic";
 import * as academicService from "@/services/academicService";
-import { ApiError } from "@/services/api";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
 import OverviewSection from "./OverviewSection";
@@ -88,7 +87,7 @@ export default function AcademicDashboard() {
     }, 4500);
   };
 
-  // Load all data from real backend REST API
+  // Load data from the explicitly selected service mode
   const refreshData = useCallback(async () => {
     try {
       setIsLoading(true);
@@ -104,11 +103,15 @@ export default function AcademicDashboard() {
         ]);
 
       setFaculties(allFaculties);
-      setDegrees(allDegrees);
+      const batchCounts = allBatches.reduce<Record<string, number>>((counts, batch) => {
+        counts[batch.degreeId] = (counts[batch.degreeId] || 0) + 1;
+        return counts;
+      }, {});
+      setDegrees(allDegrees.map((degree) => ({ ...degree, batchCount: batchCounts[degree.id] || 0 })));
       setBatches(allBatches);
       setInvitations(allInvites);
       setNotices(allNotices);
-      setIsLiveConnected(true);
+      setIsLiveConnected(!academicService.isMockMode);
 
       setSummary({
         totalFaculties: allFaculties.length,
@@ -117,31 +120,16 @@ export default function AcademicDashboard() {
         activeBatches: allBatches.length,
         activeAdmins: allFaculties.length * 2 || 24,
         activeInvites: 8,
-        uptime: "99.9%",
+        uptime: academicService.isMockMode ? "Mock Mode" : "99.9%",
       });
     } catch (err) {
-      console.warn("Live API request failed:", err);
+      console.warn("Academic data load failed:", err);
       setIsLiveConnected(false);
       const msg =
-        err instanceof ApiError
+        err instanceof Error
           ? err.message
           : "Backend is not responding. Ensure Spring Boot is running on port 8080.";
       setApiError(msg);
-
-      // In case backend is offline during frontend design review, load fallback seed data
-      const fallback = academicService.getOfflineFallbackData();
-      setFaculties(fallback.faculties);
-      setDegrees(fallback.degrees);
-      setBatches(fallback.batches);
-      setSummary({
-        totalFaculties: fallback.faculties.length,
-        totalDegrees: fallback.degrees.length,
-        totalBatches: fallback.batches.length,
-        activeBatches: fallback.batches.length,
-        activeAdmins: 24,
-        activeInvites: 8,
-        uptime: "Offline Demo",
-      });
     } finally {
       setIsLoading(false);
     }
@@ -178,8 +166,8 @@ export default function AcademicDashboard() {
       name: faculty.name,
       warningText:
         childDegrees.length > 0
-          ? `This faculty has ${childDegrees.length} linked degree program(s). Deletion may be blocked while linked records exist.`
-          : undefined,
+          ? `This faculty has ${childDegrees.length} linked degree program(s). Delete the linked degrees first, and their linked batches before deleting each degree.`
+          : "Any linked degrees must be deleted first, and their batches before deleting each degree.",
     });
     setDeleteModalOpen(true);
   };
@@ -215,8 +203,8 @@ export default function AcademicDashboard() {
       name: degree.name,
       warningText:
         childBatches.length > 0
-          ? `This degree has ${childBatches.length} associated batch(es). Deletion may be blocked while linked records exist.`
-          : undefined,
+          ? `This degree has ${childBatches.length} associated batch(es). Delete the linked batches first.`
+          : "Any linked batches must be deleted first.",
     });
     setDeleteModalOpen(true);
   };
@@ -343,7 +331,11 @@ export default function AcademicDashboard() {
 
           {/* Backend Connection Status Banner */}
           <div className="px-6 sm:px-10 pt-2 pb-1">
-            {isLiveConnected ? (
+            {academicService.isMockMode && !apiError ? (
+              <div className="px-4 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
+                Mock Mode: offline academic data; changes are saved in this browser when storage is available.
+              </div>
+            ) : isLiveConnected ? (
               <div className="flex items-center justify-between px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -365,7 +357,7 @@ export default function AcademicDashboard() {
                 <div className="flex items-center gap-2">
                   <ExclamationTriangleIcon className="w-4 h-4 text-amber-600 flex-shrink-0" />
                   <div>
-                    <span className="font-bold">Backend Port 8080 Offline:</span>{" "}
+                    <span className="font-bold">Academic data could not be loaded:</span>{" "}
                     <span className="text-amber-800">{apiError}</span>
                   </div>
                 </div>
@@ -385,7 +377,7 @@ export default function AcademicDashboard() {
               <div className="py-24 text-center">
                 <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-[#00838f] border-r-transparent"></div>
                 <p className="mt-3 text-xs font-medium text-slate-500">
-                  Connecting to Spring Boot REST endpoints...
+                  Loading academic data...
                 </p>
               </div>
             ) : (
@@ -411,7 +403,7 @@ export default function AcademicDashboard() {
                   currentTab === "batches") && (
                     <div className="space-y-6">
                       {/* Sub-navigation bar for Academic Hierarchy */}
-                      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+                      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
                         <button
                           onClick={() => setCurrentTab("faculties")}
                           className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${currentTab === "faculties"

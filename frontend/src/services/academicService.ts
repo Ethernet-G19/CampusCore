@@ -12,14 +12,15 @@ import {
   FacultyInvitation,
   ModerationNotice,
 } from "@/types/academic";
-import { request, ApiError } from "./api";
+import { request } from "./api";
+import { readMockData, saveMockData, validateMockWrite } from "./mockAcademicStore";
+
 import {
-  initialFaculties,
-  initialDegrees,
-  initialBatches,
   initialInvitations,
   initialNotices,
 } from "./mockAcademicData";
+
+export const isMockMode = process.env.NEXT_PUBLIC_ACADEMIC_MOCK_MODE === "true";
 
 // Helper to derive a clean acronym code from name (e.g. "Information Technology" -> "FIT")
 export function deriveAcronym(name: string): string {
@@ -45,20 +46,21 @@ export function deriveDegreeCode(name: string): string {
 
  
 export async function getFaculties(): Promise<Faculty[]> {
-  try {
-    const dtos = await request<FacultyResponseDto[]>("/faculties", {
-      method: "GET",
-    });
-
-    return dtos.map((dto) => ({
-      ...dto,
-      code: deriveAcronym(dto.name),
-      adminName: "Union Head - " + dto.name.split(" ").slice(-1)[0],
-      createdAt: "Active",
-    }));
-  } catch {
-    return initialFaculties;
+  if (isMockMode) {
+    const data = readMockData();
+    return data.faculties;
   }
+
+  const dtos = await request<FacultyResponseDto[]>("/faculties", {
+    method: "GET",
+  });
+
+  return dtos.map((dto) => ({
+    ...dto,
+    code: deriveAcronym(dto.name),
+    adminName: "Union Head - " + dto.name.split(" ").slice(-1)[0],
+    createdAt: "Active",
+  }));
 }
 
 
@@ -67,26 +69,29 @@ export async function createFaculty(dto: FacultyRequestDto): Promise<FacultyResp
     name: dto.name.trim(),
   };
 
-  try {
-    return await request<FacultyResponseDto>("/faculties", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  } catch {
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "faculty", "create", undefined, payload);
     const faculty: FacultyResponseDto = {
       id: crypto.randomUUID(),
       name: payload.name,
     };
 
-    initialFaculties.push({
+    data.faculties.push({
       ...faculty,
       code: deriveAcronym(faculty.name),
       adminName: "Union Head - " + faculty.name.split(" ").slice(-1)[0],
       createdAt: "Active",
     });
 
+    saveMockData(data);
     return faculty;
   }
+
+  return await request<FacultyResponseDto>("/faculties", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
  
@@ -99,13 +104,10 @@ export async function updateFaculty(
     name: dto.name.trim(),
   };
 
-  try {
-    return await request<FacultyResponseDto>(`/faculties/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    const faculty = initialFaculties.find((item) => item.id === id);
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "faculty", "update", id, payload);
+    const faculty = data.faculties.find((item) => item.id === id);
 
     if (!faculty) {
       throw new Error("Faculty not found in mock data.");
@@ -116,28 +118,43 @@ export async function updateFaculty(
     faculty.adminName =
       "Union Head - " + payload.name.split(" ").slice(-1)[0];
 
+    saveMockData(data);
     return { id, name: payload.name };
   }
+
+  return await request<FacultyResponseDto>(`/faculties/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
 }
 
  
 export async function deleteFaculty(id: string): Promise<void> {
-  try {
-    await request<void>(`/faculties/${id}`, {
-      method: "DELETE",
-    });
-  } catch {
-    const index = initialFaculties.findIndex((item) => item.id === id);
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "faculty", "delete", id);
+    const index = data.faculties.findIndex((item) => item.id === id);
 
     if (index === -1) {
       throw new Error("Faculty not found in mock data.");
     }
 
-    initialFaculties.splice(index, 1);
+    data.faculties.splice(index, 1);
+    saveMockData(data);
+    return;
   }
+
+  await request<void>(`/faculties/${id}`, {
+    method: "DELETE",
+  });
 }
 
 export async function getDegreesByFacultyId(facultyId: string): Promise<DegreeResponseDto[]> {
+  if (isMockMode) {
+    const data = readMockData();
+    if (!data.faculties.some((f) => f.id === facultyId)) throw new Error("Faculty not found.");
+    return data.degrees.filter((d) => d.facultyId === facultyId);
+  }
   return await request<DegreeResponseDto[]>(`/faculties/${facultyId}/degrees`, {
     method: "GET",
   });
@@ -147,26 +164,27 @@ export async function getDegreesByFacultyId(facultyId: string): Promise<DegreeRe
 
  
 export async function getDegrees(facultyId?: string): Promise<Degree[]> {
-  try {
-    const query = facultyId
-      ? `?facultyId=${encodeURIComponent(facultyId)}`
-      : "";
-
-    const dtos = await request<DegreeResponseDto[]>(`/degrees${query}`, {
-      method: "GET",
-    });
-
-    return dtos.map((dto) => ({
-      ...dto,
-      code: deriveDegreeCode(dto.name),
-      durationYears: 4,
-      createdAt: "Active",
-    }));
-  } catch {
+  if (isMockMode) {
+    const data = readMockData();
     return facultyId
-      ? initialDegrees.filter((degree) => degree.facultyId === facultyId)
-      : initialDegrees;
+      ? data.degrees.filter((degree) => degree.facultyId === facultyId)
+      : data.degrees;
   }
+
+  const query = facultyId
+    ? `?facultyId=${encodeURIComponent(facultyId)}`
+    : "";
+
+  const dtos = await request<DegreeResponseDto[]>(`/degrees${query}`, {
+    method: "GET",
+  });
+
+  return dtos.map((dto) => ({
+    ...dto,
+    code: deriveDegreeCode(dto.name),
+    durationYears: 4,
+    createdAt: "Active",
+  }));
 }
 
  
@@ -176,13 +194,10 @@ export async function createDegree(dto: DegreeRequestDto): Promise<DegreeRespons
     facultyId: dto.facultyId,
   };
 
-  try {
-    return await request<DegreeResponseDto>("/degrees", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    const faculty = initialFaculties.find(
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "degree", "create", undefined, payload);
+    const faculty = data.faculties.find(
       (item) => item.id === payload.facultyId
     );
 
@@ -197,15 +212,21 @@ export async function createDegree(dto: DegreeRequestDto): Promise<DegreeRespons
       facultyName: faculty.name,
     };
 
-    initialDegrees.push({
+    data.degrees.push({
       ...degree,
       code: deriveDegreeCode(payload.name),
       durationYears: 4,
       createdAt: "Active",
     });
 
+    saveMockData(data);
     return degree;
   }
+
+  return await request<DegreeResponseDto>("/degrees", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 
@@ -218,14 +239,11 @@ export async function updateDegree(
     facultyId: dto.facultyId,
   };
 
-  try {
-    return await request<DegreeResponseDto>(`/degrees/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    const degree = initialDegrees.find((item) => item.id === id);
-    const faculty = initialFaculties.find(
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "degree", "update", id, payload);
+    const degree = data.degrees.find((item) => item.id === id);
+    const faculty = data.faculties.find(
       (item) => item.id === payload.facultyId
     );
 
@@ -238,6 +256,7 @@ export async function updateDegree(
     degree.facultyName = faculty.name;
     degree.code = deriveDegreeCode(payload.name);
 
+    saveMockData(data);
     return {
       id,
       name: payload.name,
@@ -245,28 +264,42 @@ export async function updateDegree(
       facultyName: faculty.name,
     };
   }
+
+  return await request<DegreeResponseDto>(`/degrees/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
 }
 
  
 export async function deleteDegree(id: string): Promise<void> {
-  try {
-    await request<void>(`/degrees/${id}`, {
-      method: "DELETE",
-    });
-  } catch {
-    const index = initialDegrees.findIndex((item) => item.id === id);
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "degree", "delete", id);
+    const index = data.degrees.findIndex((item) => item.id === id);
 
     if (index === -1) {
       throw new Error("Degree not found in mock data.");
     }
 
-    initialDegrees.splice(index, 1);
+    data.degrees.splice(index, 1);
+    saveMockData(data);
+    return;
   }
+
+  await request<void>(`/degrees/${id}`, {
+    method: "DELETE",
+  });
 }
 
  
 
 export async function getBatchesByDegreeId(degreeId: string): Promise<BatchResponseDto[]> {
+  if (isMockMode) {
+    const data = readMockData();
+    if (!data.degrees.some((d) => d.id === degreeId)) throw new Error("Degree not found.");
+    return data.batches.filter((b) => b.degreeId === degreeId);
+  }
   return await request<BatchResponseDto[]>(`/degrees/${degreeId}/batches`, {
     method: "GET",
   });
@@ -277,26 +310,27 @@ export async function getBatchesByDegreeId(degreeId: string): Promise<BatchRespo
  
 
 export async function getBatches(degreeId?: string): Promise<Batch[]> {
-  try {
-    const query = degreeId
-      ? `?degreeId=${encodeURIComponent(degreeId)}`
-      : "";
-
-    const dtos = await request<BatchResponseDto[]>(`/batches${query}`, {
-      method: "GET",
-    });
-
-    return dtos.map((dto) => ({
-      ...dto,
-      status: "Active" as const,
-      studentCount: 120,
-      createdAt: "Active",
-    }));
-  } catch {
+  if (isMockMode) {
+    const data = readMockData();
     return degreeId
-      ? initialBatches.filter((batch) => batch.degreeId === degreeId)
-      : initialBatches;
+      ? data.batches.filter((batch) => batch.degreeId === degreeId)
+      : data.batches;
   }
+
+  const query = degreeId
+    ? `?degreeId=${encodeURIComponent(degreeId)}`
+    : "";
+
+  const dtos = await request<BatchResponseDto[]>(`/batches${query}`, {
+    method: "GET",
+  });
+
+  return dtos.map((dto) => ({
+    ...dto,
+    status: "Active" as const,
+    studentCount: 120,
+    createdAt: "Active",
+  }));
 }
 
 
@@ -307,13 +341,10 @@ export async function createBatch(dto: BatchRequestDto): Promise<BatchResponseDt
     degreeId: dto.degreeId,
   };
 
-  try {
-    return await request<BatchResponseDto>("/batches", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    const degree = initialDegrees.find(
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "batch", "create", undefined, payload);
+    const degree = data.degrees.find(
       (item) => item.id === payload.degreeId
     );
 
@@ -329,7 +360,7 @@ export async function createBatch(dto: BatchRequestDto): Promise<BatchResponseDt
       degreeName: degree.name,
     };
 
-    initialBatches.push({
+    data.batches.push({
       ...batch,
       facultyName: degree.facultyName,
       studentCount: 0,
@@ -337,8 +368,14 @@ export async function createBatch(dto: BatchRequestDto): Promise<BatchResponseDt
       createdAt: "Active",
     });
 
+    saveMockData(data);
     return batch;
   }
+
+  return await request<BatchResponseDto>("/batches", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
  
@@ -352,14 +389,11 @@ export async function updateBatch(
     degreeId: dto.degreeId,
   };
 
-  try {
-    return await request<BatchResponseDto>(`/batches/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    const batch = initialBatches.find((item) => item.id === id);
-    const degree = initialDegrees.find(
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "batch", "update", id, payload);
+    const batch = data.batches.find((item) => item.id === id);
+    const degree = data.degrees.find(
       (item) => item.id === payload.degreeId
     );
 
@@ -373,6 +407,7 @@ export async function updateBatch(
     batch.degreeName = degree.name;
     batch.facultyName = degree.facultyName;
 
+    saveMockData(data);
     return {
       id,
       name: payload.name,
@@ -381,22 +416,31 @@ export async function updateBatch(
       degreeName: degree.name,
     };
   }
+
+  return await request<BatchResponseDto>(`/batches/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function deleteBatch(id: string): Promise<void> {
-  try {
-    await request<void>(`/batches/${id}`, {
-      method: "DELETE",
-    });
-  } catch {
-    const index = initialBatches.findIndex((item) => item.id === id);
+  if (isMockMode) {
+    const data = readMockData();
+    validateMockWrite(data, "batch", "delete", id);
+    const index = data.batches.findIndex((item) => item.id === id);
 
     if (index === -1) {
       throw new Error("Batch not found in mock data.");
     }
 
-    initialBatches.splice(index, 1);
+    data.batches.splice(index, 1);
+    saveMockData(data);
+    return;
   }
+
+  await request<void>(`/batches/${id}`, {
+    method: "DELETE",
+  });
 }
 
 
@@ -404,36 +448,18 @@ export async function deleteBatch(id: string): Promise<void> {
 // --- System Summary & Metrics ---
 
 export async function getAcademicSummary(): Promise<AcademicSummary> {
-  try {
-    const [faculties, degrees, batches] = await Promise.all([
-      getFaculties(),
-      getDegrees(),
-      getBatches(),
-    ]);
-
-    return {
-      totalFaculties: faculties.length,
-      totalDegrees: degrees.length,
-      totalBatches: batches.length,
-      activeBatches: batches.length,
-      activeAdmins: faculties.length * 2 || 24,
-      activeInvites: 8,
-      uptime: "99.9%",
-    };
-  } catch (err) {
-    if (err instanceof ApiError) {
-      throw err;
-    }
-    return {
-      totalFaculties: 0,
-      totalDegrees: 0,
-      totalBatches: 0,
-      activeBatches: 0,
-      activeAdmins: 0,
-      activeInvites: 0,
-      uptime: "Offline",
-    };
-  }
+  const [faculties, degrees, batches] = await Promise.all([
+    getFaculties(), getDegrees(), getBatches(),
+  ]);
+  return {
+    totalFaculties: faculties.length,
+    totalDegrees: degrees.length,
+    totalBatches: batches.length,
+    activeBatches: batches.filter((b) => b.status === "Active").length,
+    activeAdmins: faculties.length * 2,
+    activeInvites: 8,
+    uptime: isMockMode ? "Mock Mode" : "99.9%",
+  };
 }
 
 // --- Invitations (D-A3) & Moderation (D-A4) Client State ---
@@ -465,16 +491,4 @@ export async function getNotices(): Promise<ModerationNotice[]> {
 
 export async function deleteNotice(id: string): Promise<boolean> {
   return !!id;
-}
-
-export function getOfflineFallbackData(): {
-  faculties: Faculty[];
-  degrees: Degree[];
-  batches: Batch[];
-} {
-  return {
-    faculties: initialFaculties,
-    degrees: initialDegrees,
-    batches: initialBatches,
-  };
 }
