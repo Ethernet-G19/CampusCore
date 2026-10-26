@@ -81,23 +81,41 @@ function ActivateContent() {
       <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
         <div>
           <label className="block text-xs font-semibold text-gray-700 mb-1.5">Create Password</label>
-          <input
-            type={showPassword ? 'text' : 'password'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-lg border bg-gray-50 border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F]"
-          />
+          <div className="relative">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full pl-4 pr-12 py-2.5 rounded-lg border bg-gray-50 border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-xs font-medium text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              {showPassword ? 'Hide' : 'Show'}
+            </button>
+          </div>
           {errors.password && <p className="text-xs text-red-500 mt-1">{errors.password}</p>}
         </div>
 
         <div>
           <label className="block text-xs font-semibold text-gray-700 mb-1.5">Confirm Password</label>
-          <input
-            type={showConfirmPassword ? 'text' : 'password'}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-lg border bg-gray-50 border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F]"
-          />
+          <div className="relative">
+            <input
+              type={showConfirmPassword ? 'text' : 'password'}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full pl-4 pr-12 py-2.5 rounded-lg border bg-gray-50 border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+              className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-xs font-medium text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              {showConfirmPassword ? 'Hide' : 'Show'}
+            </button>
+          </div>
           {errors.confirmPassword && <p className="text-xs text-red-500 mt-1">{errors.confirmPassword}</p>}
         </div>
 

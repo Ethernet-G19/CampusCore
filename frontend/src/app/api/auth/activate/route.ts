@@ -1,14 +1,6 @@
 import { NextResponse } from 'next/server';
 
-// Simulated invitation database for PR approval
-const MOCK_INVITATIONS = [
-  { 
-    token: 'invite_abc123', 
-    email: 'student.24@uom.lk', 
-    used: false, 
-    expiresAt: Date.now() + 86400000 // Expires in 24 hours
-  }
-];
+const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080';
 
 export async function POST(request: Request) {
   try {
@@ -18,25 +10,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
     }
 
-    // 1. Validate the invitation token
-    const invitation = MOCK_INVITATIONS.find(inv => inv.token === token);
+    // Forward the activation request to the real CampusCore Spring Boot API
+    const backendRes = await fetch(`${BACKEND_URL}/api/auth/activate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, password }),
+    });
 
-    if (!invitation) {
-      return NextResponse.json({ error: 'Invalid invitation token' }, { status: 404 });
-    }
-    if (invitation.used) {
-      return NextResponse.json({ error: 'Invitation has already been used' }, { status: 400 });
-    }
-    if (Date.now() > invitation.expiresAt) {
-      return NextResponse.json({ error: 'Invitation has expired' }, { status: 400 });
+    if (!backendRes.ok) {
+      const errorData = await backendRes.json().catch(() => ({}));
+      return NextResponse.json(
+        { error: errorData.message || 'Invalid or expired invitation' },
+        { status: backendRes.status === 400 ? 400 : 500 }
+      );
     }
 
-    // 2. Save credentials (simulated)
-    invitation.used = true; // Mark as used to prevent reuse
-    console.log(`[DB MOCK] Password set for ${invitation.email}`);
-
-    return NextResponse.json({ success: true, email: invitation.email });
+    // Backend confirmed activation and hashed the password
+    return NextResponse.json({ success: true });
   } catch {
-    return NextResponse.json({ error: 'Activation failed' }, { status: 500 });
+    return NextResponse.json({ error: 'Activation service unavailable' }, { status: 500 });
   }
 }
