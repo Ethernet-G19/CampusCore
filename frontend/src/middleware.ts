@@ -3,9 +3,11 @@ import type { NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
 
 // In production, this must match the secret used by your backend to sign the JWTs
-const SECRET_KEY = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'default_development_secret_key_12345!'
-);
+const secret = process.env.JWT_SECRET;
+if (!secret) {
+  throw new Error('FATAL: JWT_SECRET environment variable is missing.');
+}
+const SECRET_KEY = new TextEncoder().encode(secret);
 
 export async function middleware(request: NextRequest) {
   const token = request.cookies.get('campuscore_token')?.value;
