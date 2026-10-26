@@ -27,7 +27,7 @@ export default function LoginPage() {
 
       if (res.ok) {
         // Issue 9: Route users based on their authorized backend role
-        if (data.role === 'ADMIN' || data.role === 'SYSTEM_ADMIN') {
+        if (data.role === 'SYSTEM_ADMIN') {
           router.push('/admin/academic');
         } else {
           router.push('/dashboard');

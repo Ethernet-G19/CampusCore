@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { jwtVerify } from 'jose';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080';
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET);
+// Step 5: Base64 decode the secret to match Spring Boot
+const JWT_SECRET = Buffer.from(process.env.JWT_SECRET || '', 'base64');
 
 export async function POST(request: Request) {
   try {
@@ -12,15 +13,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
 
-    // Forward credentials to the real Spring Boot API
-    const backendRes = await fetch(`${BACKEND_URL}/api/auth/login`, {
+    // Step 2: Use the exact versioned backend endpoint
+    const backendRes = await fetch(`${BACKEND_URL}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: identifier, password }),
     });
 
     if (!backendRes.ok) {
-      // Differentiate between bad credentials (401) and server errors (500)
       const status = backendRes.status === 401 || backendRes.status === 403 ? 401 : 500;
       return NextResponse.json(
         { error: 'Invalid credentials or account disabled' },
@@ -29,18 +29,17 @@ export async function POST(request: Request) {
     }
 
     const data = await backendRes.json();
-    const token = data.token;
+    // Step 4: Expect accessToken per the backend contract
+    const token = data.accessToken; 
 
-    // Verify token server-side to extract the role and exact expiration time
+    // Verify token server-side (Base64 key matches backend)
     const { payload } = await jwtVerify(token, JWT_SECRET);
     
-    // Return ONLY the role to the browser for routing purposes (Issue 4)
     const response = NextResponse.json({ 
       success: true, 
       role: payload.role 
     });
 
-    // Establish secure session cookie (Issue 1, Issue 2, Issue 5)
     response.cookies.set({
       name: 'campuscore_token',
       value: token,

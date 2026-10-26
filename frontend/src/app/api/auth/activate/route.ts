@@ -4,29 +4,32 @@ const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080';
 
 export async function POST(request: Request) {
   try {
-    const { token, password } = await request.json();
+    const body = await request.json();
+    const { token, password, firstName, lastName } = body;
 
-    if (!token || !password || password.length < 8) {
-      return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
+    // Step 9: Improve validation error handling
+    if (!token || !password || !firstName || !lastName) {
+      return NextResponse.json({ error: 'All fields are required' }, { status: 400 });
     }
 
-    // Forward the activation request to the real CampusCore Spring Boot API
-    const backendRes = await fetch(`${BACKEND_URL}/api/auth/activate`, {
+    // Step 3 & 6: Call the correct magic-link redeem endpoint with all required data
+    const backendRes = await fetch(`${BACKEND_URL}/api/v1/auth/magic-link/redeem`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, password }),
+      body: JSON.stringify({ token, password, firstName, lastName }),
     });
 
     if (!backendRes.ok) {
-      const errorData = await backendRes.json().catch(() => ({}));
+      // Step 9: Distinguish invalid token vs server error
+      const status = backendRes.status === 400 || backendRes.status === 401 ? 400 : 500;
       return NextResponse.json(
-        { error: errorData.message || 'Invalid or expired invitation' },
-        { status: backendRes.status === 400 ? 400 : 500 }
+        { error: 'Invalid, expired, or previously used invitation' },
+        { status }
       );
     }
 
-    // Backend confirmed activation and hashed the password
     return NextResponse.json({ success: true });
+
   } catch {
     return NextResponse.json({ error: 'Activation service unavailable' }, { status: 500 });
   }
