@@ -29,6 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ExtendWith(MockitoExtension.class)
 class BatchControllerTest {
+    private static final String ADMIN_EMAIL = "admin@campus.edu";
 
     private MockMvc mockMvc;
 
@@ -55,9 +56,10 @@ class BatchControllerTest {
         BatchRequestDto request = new BatchRequestDto("Batch 2024", "2024", degreeId);
         BatchResponseDto response = new BatchResponseDto(batchId, "Batch 2024", "2024", degreeId, "SE");
 
-        when(batchService.createBatch(any(BatchRequestDto.class))).thenReturn(response);
+        when(batchService.createBatch(any(BatchRequestDto.class), eq(ADMIN_EMAIL))).thenReturn(response);
 
         mockMvc.perform(post("/api/v1/batches")
+                        .principal(() -> ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -74,6 +76,7 @@ class BatchControllerTest {
         BatchRequestDto request = new BatchRequestDto("Batch 2024", "24", degreeId);
 
         mockMvc.perform(post("/api/v1/batches")
+                        .principal(() -> ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -86,10 +89,11 @@ class BatchControllerTest {
         UUID degreeId = UUID.randomUUID();
         BatchRequestDto request = new BatchRequestDto("Batch 2024", "2024", degreeId);
 
-        when(batchService.createBatch(any(BatchRequestDto.class)))
+        when(batchService.createBatch(any(BatchRequestDto.class), eq(ADMIN_EMAIL)))
                 .thenThrow(new DuplicateResourceException("Batch already exists in degree"));
 
         mockMvc.perform(post("/api/v1/batches")
+                        .principal(() -> ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isConflict())
@@ -99,11 +103,11 @@ class BatchControllerTest {
     @Test
     @DisplayName("GET /api/v1/batches - 200 OK")
     void getAllBatches_Returns200() throws Exception {
-        when(batchService.getAllBatches(null)).thenReturn(List.of(
+        when(batchService.getAllBatches(null, ADMIN_EMAIL)).thenReturn(List.of(
                 new BatchResponseDto(UUID.randomUUID(), "Batch 2024", "2024", UUID.randomUUID(), "SE")
         ));
 
-        mockMvc.perform(get("/api/v1/batches"))
+        mockMvc.perform(get("/api/v1/batches").principal(() -> ADMIN_EMAIL))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
     }
@@ -112,11 +116,13 @@ class BatchControllerTest {
     @DisplayName("GET /api/v1/batches?degreeId=... - 200 OK with filter")
     void getAllBatches_WithFilter_Returns200() throws Exception {
         UUID degreeId = UUID.randomUUID();
-        when(batchService.getAllBatches(degreeId)).thenReturn(List.of(
+        when(batchService.getAllBatches(degreeId, ADMIN_EMAIL)).thenReturn(List.of(
                 new BatchResponseDto(UUID.randomUUID(), "Batch 2024", "2024", degreeId, "SE")
         ));
 
-        mockMvc.perform(get("/api/v1/batches").param("degreeId", degreeId.toString()))
+        mockMvc.perform(get("/api/v1/batches")
+                        .param("degreeId", degreeId.toString())
+                        .principal(() -> ADMIN_EMAIL))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].degreeId").value(degreeId.toString()));
@@ -126,9 +132,9 @@ class BatchControllerTest {
     @DisplayName("GET /api/v1/batches/{id} - 404 Not Found when not exists")
     void getBatchById_NotFound_Returns404() throws Exception {
         UUID id = UUID.randomUUID();
-        when(batchService.getBatchById(id)).thenThrow(new ResourceNotFoundException("Batch not found"));
+        when(batchService.getBatchById(id, ADMIN_EMAIL)).thenThrow(new ResourceNotFoundException("Batch not found"));
 
-        mockMvc.perform(get("/api/v1/batches/{id}", id))
+        mockMvc.perform(get("/api/v1/batches/{id}", id).principal(() -> ADMIN_EMAIL))
                 .andExpect(status().isNotFound());
     }
 
@@ -140,9 +146,10 @@ class BatchControllerTest {
         BatchRequestDto request = new BatchRequestDto("Batch 2024 Updated", "2024", degreeId);
         BatchResponseDto response = new BatchResponseDto(id, "Batch 2024 Updated", "2024", degreeId, "SE");
 
-        when(batchService.updateBatch(eq(id), any(BatchRequestDto.class))).thenReturn(response);
+        when(batchService.updateBatch(eq(id), any(BatchRequestDto.class), eq(ADMIN_EMAIL))).thenReturn(response);
 
         mockMvc.perform(put("/api/v1/batches/{id}", id)
+                        .principal(() -> ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
@@ -153,9 +160,9 @@ class BatchControllerTest {
     @DisplayName("DELETE /api/v1/batches/{id} - 204 No Content")
     void deleteBatch_Returns204() throws Exception {
         UUID id = UUID.randomUUID();
-        doNothing().when(batchService).deleteBatch(id);
+        doNothing().when(batchService).deleteBatch(id, ADMIN_EMAIL);
 
-        mockMvc.perform(delete("/api/v1/batches/{id}", id))
+        mockMvc.perform(delete("/api/v1/batches/{id}", id).principal(() -> ADMIN_EMAIL))
                 .andExpect(status().isNoContent());
     }
 }

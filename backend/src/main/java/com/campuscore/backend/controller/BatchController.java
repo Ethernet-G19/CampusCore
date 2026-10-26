@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.security.Principal;
 import java.util.UUID;
 
 @RestController
@@ -30,35 +31,40 @@ public class BatchController {
     }
 
     @PostMapping
-    public ResponseEntity<BatchResponseDto> createBatch(@Valid @RequestBody BatchRequestDto requestDto) {
-        BatchResponseDto created = batchService.createBatch(requestDto);
+    public ResponseEntity<BatchResponseDto> createBatch(
+            @Valid @RequestBody BatchRequestDto requestDto,
+            Principal actor) {
+        BatchResponseDto created = batchService.createBatch(requestDto, actor.getName());
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @GetMapping
     public ResponseEntity<List<BatchResponseDto>> getAllBatches(
-            @RequestParam(required = false) UUID degreeId) {
-        List<BatchResponseDto> batches = batchService.getAllBatches(degreeId);
+            @RequestParam(required = false) UUID degreeId,
+            Principal actor) {
+        List<BatchResponseDto> batches = batchService.getAllBatches(degreeId, actor.getName());
         return ResponseEntity.ok(batches);
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<BatchResponseDto> getBatchById(@PathVariable UUID id) {
-        BatchResponseDto batch = batchService.getBatchById(id);
+    public ResponseEntity<BatchResponseDto> getBatchById(
+            @PathVariable UUID id, Principal actor) {
+        BatchResponseDto batch = batchService.getBatchById(id, actor.getName());
         return ResponseEntity.ok(batch);
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<BatchResponseDto> updateBatch(
             @PathVariable UUID id,
-            @Valid @RequestBody BatchRequestDto requestDto) {
-        BatchResponseDto updated = batchService.updateBatch(id, requestDto);
+            @Valid @RequestBody BatchRequestDto requestDto,
+            Principal actor) {
+        BatchResponseDto updated = batchService.updateBatch(id, requestDto, actor.getName());
         return ResponseEntity.ok(updated);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteBatch(@PathVariable UUID id) {
-        batchService.deleteBatch(id);
+    public ResponseEntity<Void> deleteBatch(@PathVariable UUID id, Principal actor) {
+        batchService.deleteBatch(id, actor.getName());
         return ResponseEntity.noContent().build();
     }
 }

@@ -23,13 +23,13 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @ExtendWith(MockitoExtension.class)
 class DegreeControllerTest {
+    private static final String ACTOR_EMAIL = "admin@campus.edu";
 
     private MockMvc mockMvc;
 
@@ -145,11 +145,11 @@ class DegreeControllerTest {
     @DisplayName("GET /api/v1/degrees/{id}/batches - 200 OK")
     void getBatchesByDegreeId_Returns200() throws Exception {
         UUID degreeId = UUID.randomUUID();
-        when(degreeService.getBatchesByDegreeId(degreeId)).thenReturn(List.of(
+        when(degreeService.getBatchesByDegreeId(degreeId, ACTOR_EMAIL)).thenReturn(List.of(
                 new BatchResponseDto(UUID.randomUUID(), "Batch 2024", "2024", degreeId, "SE")
         ));
 
-        mockMvc.perform(get("/api/v1/degrees/{id}/batches", degreeId))
+        mockMvc.perform(get("/api/v1/degrees/{id}/batches", degreeId).principal(() -> ACTOR_EMAIL))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].name").value("Batch 2024"));

@@ -6,12 +6,16 @@ import com.campuscore.backend.dto.DegreeResponseDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
+import com.campuscore.backend.entity.User;
+import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.DuplicateResourceException;
 import com.campuscore.backend.exception.InvalidOperationException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.DegreeRepository;
 import com.campuscore.backend.repository.FacultyRepository;
+import com.campuscore.backend.repository.UserRepository;
+import org.springframework.security.access.AccessDeniedException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +42,9 @@ class DegreeServiceTest {
 
     @Mock
     private BatchRepository batchRepository;
+
+    @Mock
+    private UserRepository userRepository;
 
     @InjectMocks
     private DegreeService degreeService;
@@ -122,13 +129,37 @@ class DegreeServiceTest {
         Faculty faculty = new Faculty(UUID.randomUUID(), "Computing");
         Degree degree = new Degree(degreeId, "SE", faculty);
         Batch b1 = new Batch(UUID.randomUUID(), "Batch 2024", "2024", degree);
+        User admin = new User();
+        admin.setEmail("admin@campus.edu");
+        admin.setRole(Role.SYSTEM_ADMIN);
 
-        when(degreeRepository.existsById(degreeId)).thenReturn(true);
+        when(userRepository.findWithOrganizationByEmailIgnoreCase(admin.getEmail())).thenReturn(Optional.of(admin));
+        when(degreeRepository.findById(degreeId)).thenReturn(Optional.of(degree));
         when(batchRepository.findByDegreeId(degreeId)).thenReturn(List.of(b1));
 
-        List<BatchResponseDto> results = degreeService.getBatchesByDegreeId(degreeId);
+        List<BatchResponseDto> results = degreeService.getBatchesByDegreeId(degreeId, admin.getEmail());
 
         assertEquals(1, results.size());
         assertEquals("Batch 2024", results.get(0).getName());
+    }
+
+    @Test
+    void facultyAdminCannotReadBatchesFromAnotherFaculty() {
+        UUID degreeId = UUID.randomUUID();
+        Faculty otherFaculty = new Faculty(UUID.randomUUID(), "Science");
+        Degree degree = new Degree(degreeId, "Physics", otherFaculty);
+        Faculty actorFaculty = new Faculty(UUID.randomUUID(), "Computing");
+        User facultyAdmin = new User();
+        facultyAdmin.setEmail("faculty-admin@campus.edu");
+        facultyAdmin.setRole(Role.FACULTY_ADMIN);
+        facultyAdmin.setFaculty(actorFaculty);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase(facultyAdmin.getEmail()))
+                .thenReturn(Optional.of(facultyAdmin));
+        when(degreeRepository.findById(degreeId)).thenReturn(Optional.of(degree));
+
+        assertThrows(AccessDeniedException.class,
+                () -> degreeService.getBatchesByDegreeId(degreeId, facultyAdmin.getEmail()));
+        verifyNoInteractions(batchRepository);
     }
 }

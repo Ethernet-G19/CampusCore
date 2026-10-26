@@ -5,12 +5,16 @@ import com.campuscore.backend.dto.DegreeRequestDto;
 import com.campuscore.backend.dto.DegreeResponseDto;
 import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
+import com.campuscore.backend.entity.User;
+import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.DuplicateResourceException;
 import com.campuscore.backend.exception.InvalidOperationException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.DegreeRepository;
 import com.campuscore.backend.repository.FacultyRepository;
+import com.campuscore.backend.repository.UserRepository;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,11 +28,14 @@ public class DegreeService {
     private final DegreeRepository degreeRepository;
     private final FacultyRepository facultyRepository;
     private final BatchRepository batchRepository;
+    private final UserRepository userRepository;
 
-    public DegreeService(DegreeRepository degreeRepository, FacultyRepository facultyRepository, BatchRepository batchRepository) {
+    public DegreeService(DegreeRepository degreeRepository, FacultyRepository facultyRepository,
+                         BatchRepository batchRepository, UserRepository userRepository) {
         this.degreeRepository = degreeRepository;
         this.facultyRepository = facultyRepository;
         this.batchRepository = batchRepository;
+        this.userRepository = userRepository;
     }
 
     public DegreeResponseDto createDegree(DegreeRequestDto requestDto) {
@@ -104,9 +111,22 @@ public class DegreeService {
     }
 
     @Transactional(readOnly = true)
-    public List<BatchResponseDto> getBatchesByDegreeId(UUID degreeId) {
-        if (!degreeRepository.existsById(degreeId)) {
-            throw new ResourceNotFoundException("Degree not found with ID: " + degreeId);
+    public List<BatchResponseDto> getBatchesByDegreeId(UUID degreeId, String actorEmail) {
+        User actor = userRepository.findWithOrganizationByEmailIgnoreCase(actorEmail)
+                .orElseThrow(() -> new AccessDeniedException("Authenticated account was not found."));
+        Degree degree = degreeRepository.findById(degreeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Degree not found with ID: " + degreeId));
+
+        if (actor.getRole() == Role.FACULTY_ADMIN) {
+            if (actor.getFaculty() == null
+                    || !degree.getFaculty().getId().equals(actor.getFaculty().getId())) {
+                throw new AccessDeniedException("You cannot access batches outside your faculty.");
+            }
+        } else if (actor.getRole() != Role.SYSTEM_ADMIN) {
+            if (actor.getBatch() == null
+                    || !degreeId.equals(actor.getBatch().getDegree().getId())) {
+                throw new AccessDeniedException("You cannot access batches outside your assigned batch.");
+            }
         }
         return batchRepository.findByDegreeId(degreeId).stream()
                 .map(BatchResponseDto::fromEntity)
