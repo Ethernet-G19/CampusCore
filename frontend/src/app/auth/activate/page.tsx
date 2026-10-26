@@ -14,22 +14,15 @@ export default function ActivatePage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isActivated, setIsActivated] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
     const newErrors: { password?: string; confirmPassword?: string; form?: string } = {};
 
-    if (!password) {
-      newErrors.password = 'Create password is required.';
-    } else if (password.length < 8) {
-      newErrors.password = 'Password must be at least 8 characters long.';
-    }
+    if (!password) newErrors.password = 'Create password is required.';
+    else if (password.length < 8) newErrors.password = 'Password must be at least 8 characters long.';
 
-    if (!confirmPassword) {
-      newErrors.confirmPassword = 'Confirm password is required.';
-    } else if (password !== confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match.';
-    }
+    if (!confirmPassword) newErrors.confirmPassword = 'Confirm password is required.';
+    else if (password !== confirmPassword) newErrors.confirmPassword = 'Passwords do not match.';
 
     if (Object.keys(newErrors).length > 0) {
       newErrors.form = 'Please check the fields above and try again.';
@@ -40,16 +33,27 @@ export default function ActivatePage() {
     setErrors({});
     setIsSubmitting(true);
 
-    // Transition to the "Account Activated!" screen (Figma image 3)
-    setTimeout(() => {
-      setIsSubmitting(false);
-      setIsActivated(true);
+    try {
+      const res = await fetch('/api/auth/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // Using the read-only email from the form
+        body: JSON.stringify({ email: 'student.24@uom.lk', password }), 
+      });
 
-      // Securely route them to the login page to authenticate properly
-      setTimeout(() => {
-        router.push('/auth/login');
-      }, 1800);
-    }, 600);
+      if (res.ok) {
+        setIsSubmitting(false);
+        setIsActivated(true);
+        // Route to login after showing the success screen
+        setTimeout(() => router.push('/auth/login'), 1800);
+      } else {
+        setIsSubmitting(false);
+        setErrors({ form: 'Activation failed. The invitation may be invalid or expired.' });
+      }
+    } catch {
+      setIsSubmitting(false);
+      setErrors({ form: 'An error occurred connecting to the server.' });
+    }
   };
 
   // --------------------------------------------------------------------------

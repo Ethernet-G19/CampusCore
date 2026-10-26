@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { jwtVerify } from 'jose';
 
-export function middleware(request: NextRequest) {
+// In production, this must match the secret used by your backend to sign the JWTs
+const SECRET_KEY = new TextEncoder().encode(
+  process.env.JWT_SECRET || 'default_development_secret_key_12345!'
+);
+
+export async function middleware(request: NextRequest) {
   const token = request.cookies.get('campuscore_token')?.value;
   const isDashboardRoute = request.nextUrl.pathname.startsWith('/dashboard');
 
@@ -11,20 +17,20 @@ export function middleware(request: NextRequest) {
     }
 
     try {
-      // Base64 decode the JWT payload
-      const payloadBase64 = token.split('.')[1];
-      const decodedJson = Buffer.from(payloadBase64, 'base64').toString();
-      const payload = JSON.parse(decodedJson);
+      // Cryptographically verify the JWT signature
+      const { payload } = await jwtVerify(token, SECRET_KEY);
 
-      // Verify expiration and Admin role
-      if (payload.exp && Date.now() >= payload.exp * 1000) {
+      // Require an expiration claim (reject tokens that never expire)
+      if (!payload.exp) {
         return NextResponse.redirect(new URL('/auth/login', request.url));
       }
+
+      // Enforce the ADMIN role
       if (payload.role !== 'ADMIN') {
         return NextResponse.redirect(new URL('/auth/login?error=unauthorized', request.url));
       }
-    } catch (error) {
-      // Reject malformed tokens
+    } catch {
+      // Reject forged, malformed, or expired tokens
       return NextResponse.redirect(new URL('/auth/login', request.url));
     }
   }

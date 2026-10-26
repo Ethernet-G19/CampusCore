@@ -45,7 +45,8 @@ export default function AuthenticationPage() {
   const [resetSuccess, setResetSuccess] = useState(false);
 
   // Sign-in Validation Handler
-  const handleSignInSubmit = (e: React.FormEvent) => {
+// Sign-in Validation Handler
+  const handleSignInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validationErrors: { identifier?: string; password?: string } = {};
 
@@ -56,14 +57,31 @@ export default function AuthenticationPage() {
       validationErrors.password = 'Password is required.';
     }
 
-    setErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      return;
+    }
 
-    if (Object.keys(validationErrors).length === 0) {
-      // Transition to Figma screen 3 (Account Activated)
-      setView('activated');
+    setErrors({});
+
+    try {
+      // Execute a real authentication request instead of just changing screens
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password }),
+      });
+
+      if (res.ok) {
+        // Secure cookie is set by the API; safe to route to the protected dashboard
+        router.push('/dashboard');
+      } else {
+        setErrors({ identifier: 'Invalid credentials. Please try again.' });
+      }
+    } catch {
+      setErrors({ identifier: 'An error occurred connecting to the server.' });
     }
   };
-
   // Forgot Password Validation Handler
   const handleResetSubmit = (e: React.FormEvent) => {
     e.preventDefault();
