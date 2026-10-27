@@ -1,23 +1,13 @@
 import { NextResponse } from 'next/server';
-import { jwtVerify } from 'jose';
+import { AUTH_COOKIE_NAME, verifyToken } from '@/lib/auth';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080';
-
-// Edge-safe Base64 decoder (replaces Node.js Buffer)
-function base64ToUint8Array(base64: string) {
-  const binaryString = atob(base64);
-  const bytes = new Uint8Array(binaryString.length);
-  for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
-  return bytes;
-}
 
 export async function POST(request: Request) {
   try {
     const { identifier, password } = await request.json();
 
-    if (!identifier || !password) {
+    if (typeof identifier !== 'string' || !identifier.trim() || typeof password !== 'string' || !password) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
 
@@ -46,19 +36,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid token response from server' }, { status: 502 });
     }
 
-    // Verify token using Edge-safe key
-    const secretStr = process.env.JWT_SECRET || '';
-    const JWT_SECRET = base64ToUint8Array(secretStr);
+    const payload = await verifyToken(accessToken);
+    if (!payload) {
+      return NextResponse.json({ error: 'Invalid authentication token from server' }, { status: 502 });
+    }
 
-    const { payload } = await jwtVerify(accessToken, JWT_SECRET, {
-      algorithms: ['HS256'] // Explicitly match backend algorithm
-    });
-    
     const response = NextResponse.json({ success: true, role: payload.role });
 
     // Set Access Token Cookie
     response.cookies.set({
-      name: 'campuscore_token',
+      name: AUTH_COOKIE_NAME,
       value: accessToken,
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

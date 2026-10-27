@@ -6,7 +6,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 function ActivateForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const token = searchParams.get('token');
+  const [urlToken] = useState(() => searchParams.get('token'));
+  const [invitationReady, setInvitationReady] = useState(false);
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -17,16 +18,30 @@ function ActivateForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!token) {
-      setErrors({ form: 'Invalid or missing activation token in URL.' });
-    }
-  }, [token]);
+    let active = true;
+    const captureInvitation = async () => {
+      if (urlToken) window.history.replaceState(null, '', '/auth/activate');
+      try {
+        const response = await fetch('/api/auth/invitation', urlToken ? {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: urlToken }),
+        } : { cache: 'no-store' });
+        const data = await response.json();
+        if (!response.ok || !data.ready) throw new Error('Invalid or missing activation token. Please reopen your invitation email.');
+        if (active) setInvitationReady(true);
+      } catch {
+        if (active) setErrors({ form: 'Unable to load invitation. Please reopen your invitation email.' });
+      }
+    };
+    captureInvitation();
+    return () => { active = false; };
+  }, [urlToken]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrors({});
 
-    if (!token) {
+    if (!invitationReady) {
       setErrors({ form: 'Invalid or missing activation token.' });
       return;
     }
@@ -52,7 +67,7 @@ function ActivateForm() {
       const res = await fetch('/api/auth/activate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, firstName, lastName, password }),
+        body: JSON.stringify({ firstName, lastName, password }),
       });
 
       const data = await res.json();
@@ -135,7 +150,7 @@ function ActivateForm() {
 
         <button 
           type="submit" 
-          disabled={isSubmitting || !token} 
+          disabled={isSubmitting || !invitationReady}
           className="w-full bg-[#007B8F] hover:bg-[#006677] text-white py-3.5 rounded-lg font-medium mt-2 transition-colors disabled:opacity-70"
         >
           {isSubmitting ? 'Activating...' : 'Activate Account'}
