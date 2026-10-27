@@ -2,12 +2,15 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
 
-const secret = process.env.JWT_SECRET;
-if (!secret) {
-  throw new Error('JWT_SECRET environment variable is missing');
+// Edge-safe Base64 decoder
+function base64ToUint8Array(base64: string) {
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
 }
-// Step 5: Base64 decode the secret to match Spring Boot
-const JWT_SECRET = Buffer.from(secret, 'base64');
 
 export async function middleware(request: NextRequest) {
   const token = request.cookies.get('campuscore_token')?.value; 
@@ -22,10 +25,15 @@ export async function middleware(request: NextRequest) {
     }
 
     try {
-      const { payload } = await jwtVerify(token, JWT_SECRET);
+      const secretStr = process.env.JWT_SECRET || '';
+      const JWT_SECRET = base64ToUint8Array(secretStr);
+      
+      const { payload } = await jwtVerify(token, JWT_SECRET, {
+        algorithms: ['HS256'] // Explicitly match backend algorithm
+      });
       const role = payload.role as string;
       
-      // Step 7: Enforce exact backend role
+      // Enforce exact backend role
       if (isAdminRoute && role !== 'SYSTEM_ADMIN') {
         return NextResponse.redirect(new URL('/dashboard', request.url));
       }

@@ -2,8 +2,16 @@ import { NextResponse } from 'next/server';
 import { jwtVerify } from 'jose';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080';
-// Step 5: Base64 decode the secret to match Spring Boot
-const JWT_SECRET = Buffer.from(process.env.JWT_SECRET || '', 'base64');
+
+// Edge-safe Base64 decoder (replaces Node.js Buffer)
+function base64ToUint8Array(base64: string) {
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
+}
 
 export async function POST(request: Request) {
   try {
@@ -13,36 +21,45 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
 
-    // Step 2: Use the exact versioned backend endpoint
     const backendRes = await fetch(`${BACKEND_URL}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: identifier, password }),
     });
 
+    // Improved HTTP error handling
     if (!backendRes.ok) {
-      const status = backendRes.status === 401 || backendRes.status === 403 ? 401 : 500;
-      return NextResponse.json(
-        { error: 'Invalid credentials or account disabled' },
-        { status }
-      );
+      const status = backendRes.status;
+      if (status === 401 || status === 403) {
+        return NextResponse.json({ error: 'Invalid credentials or disabled account' }, { status: 401 });
+      }
+      if (status === 404) {
+        return NextResponse.json({ error: 'Account not found' }, { status: 404 });
+      }
+      return NextResponse.json({ error: 'Authentication failed' }, { status: status >= 500 ? 502 : 400 });
     }
 
     const data = await backendRes.json();
-    // Step 4: Expect accessToken per the backend contract
-    const token = data.accessToken; 
+    const { accessToken, refreshToken } = data;
 
-    // Verify token server-side (Base64 key matches backend)
-    const { payload } = await jwtVerify(token, JWT_SECRET);
-    
-    const response = NextResponse.json({ 
-      success: true, 
-      role: payload.role 
+    if (!accessToken) {
+      return NextResponse.json({ error: 'Invalid token response from server' }, { status: 502 });
+    }
+
+    // Verify token using Edge-safe key
+    const secretStr = process.env.JWT_SECRET || '';
+    const JWT_SECRET = base64ToUint8Array(secretStr);
+
+    const { payload } = await jwtVerify(accessToken, JWT_SECRET, {
+      algorithms: ['HS256'] // Explicitly match backend algorithm
     });
+    
+    const response = NextResponse.json({ success: true, role: payload.role });
 
+    // Set Access Token Cookie
     response.cookies.set({
       name: 'campuscore_token',
-      value: token,
+      value: accessToken,
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -50,9 +67,22 @@ export async function POST(request: Request) {
       path: '/',
     });
 
+    // Handle refresh token lifecycle
+    if (refreshToken) {
+      response.cookies.set({
+        name: 'campuscore_refresh',
+        value: refreshToken,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 60 * 60 * 24 * 7, // 7 days
+        path: '/',
+      });
+    }
+
     return response;
 
   } catch {
-    return NextResponse.json({ error: 'Authentication service unavailable' }, { status: 500 });
+    return NextResponse.json({ error: 'Authentication service unavailable' }, { status: 503 });
   }
 }

@@ -11,6 +11,7 @@ function ActivateForm() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<{ form?: string }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -30,8 +31,18 @@ function ActivateForm() {
       return;
     }
 
-    if (!firstName || !lastName || !password) {
+    if (!firstName || !lastName || !password || !confirmPassword) {
       setErrors({ form: 'All fields are required.' });
+      return;
+    }
+
+    if (password.length < 8) {
+      setErrors({ form: 'Password must be at least 8 characters long.' });
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setErrors({ form: 'Passwords do not match.' });
       return;
     }
 
@@ -108,6 +119,18 @@ function ActivateForm() {
               {showPassword ? 'Hide' : 'Show'}
             </button>
           </div>
+          <p className="text-xs text-gray-500 mt-1.5">Must be at least 8 characters.</p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-gray-700 mb-1.5">Confirm Password</label>
+          <input
+            type={showPassword ? 'text' : 'password'}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            className="w-full px-4 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
+            placeholder="••••••••"
+          />
         </div>
 
         <button 
