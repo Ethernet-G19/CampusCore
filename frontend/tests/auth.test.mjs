@@ -28,6 +28,7 @@ function load(relativePath) {
     }).outputText;
     new Function('require', 'module', 'exports', code)((name) => {
       if (name === 'next/headers') return { cookies: () => ({ get: (key) => cookieJar.has(key) ? { value: cookieJar.get(key) } : undefined }) };
+      if (name.startsWith('.')) return moduleAt(path.resolve(path.dirname(filename), name) + '.ts');
       if (name.startsWith('@/')) return moduleAt(path.resolve('src', name.slice(2)) + '.ts');
       return require(name);
     }, module, module.exports);
@@ -93,7 +94,7 @@ test('invalid credentials are forwarded and do not create a cookie', async () =>
 });
 test('verified login creates secure cookies and returns normalized role without exposing tokens', async () => {
   const token = await sign();
-  globalThis.fetch = async () => Response.json({ accessToken: token, refreshToken: 'test-refresh' });
+  globalThis.fetch = async () => Response.json({ accessToken: token, refreshToken: 'test-refresh', refreshTokenExpiresAt: Math.floor(Date.now()/1000)+604800 });
   const response = await load('src/app/api/auth/login/route.ts').POST(request({ identifier: 'admin@example.test', password: 'provided-to-backend' }));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { success: true, role: 'SYSTEM_ADMIN' });
@@ -131,7 +132,67 @@ test('invalid or used invitation produces an activation error', async () => {
   const response = await load('src/app/api/auth/activate/route.ts').POST(request({ firstName: 'Test', lastName: 'User', password: 'password123' }));
   assert.equal(response.status, 400); assert.equal(response.cookies.get('campuscore_token'), undefined);
 });
-test('backend registration link reaches frontend activation', () => {
-  const response = load('src/app/register/route.ts').GET(new NextRequest('https://campus.test/register?token=email-token'));
-  assert.equal(response.headers.get('location'), 'https://campus.test/auth/activate?token=email-token');
+test('backend registration link reaches frontend activation', async () => {
+  const response = await load('src/app/register/route.ts').GET(new NextRequest('https://campus.test/register?token=email-token'));
+  assert.equal(response.headers.get('location'), 'https://campus.test/auth/activate');
+  assert.equal(response.cookies.get('campuscore_invitation').value, 'email-token');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+});
+
+for (const status of [401, 403, 404]) {
+  test(`login hides account existence for backend ${status}`, async () => {
+    globalThis.fetch = async () => Response.json({}, { status });
+    const response = await load('src/app/api/auth/login/route.ts').POST(request({ identifier: 'unknown@example.test', password: 'password' }));
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { error: 'Invalid email or password' });
+    assert.equal(response.headers.get('set-cookie'), null);
+  });
+}
+for (const bad of [null, {}, { accessToken: 42 }, { accessToken: 'forged', refreshToken: 'x' }]) {
+  test(`login rejects unexpected backend data ${JSON.stringify(bad)}`, async () => {
+    globalThis.fetch = async () => Response.json(bad);
+    const response = await load('src/app/api/auth/login/route.ts').POST(request({ identifier: 'admin@example.test', password: 'password' }));
+    assert.equal(response.status, 502); assert.equal(response.headers.get('set-cookie'), null);
+  });
+}
+test('refresh rotates both cookies using backend expiration', async () => {
+  const token = await sign(); const expires = Math.floor(Date.now()/1000)+3600;
+  globalThis.fetch = async (url, options) => {
+    assert(url.endsWith('/api/v1/auth/refresh'));
+    assert.equal(JSON.parse(options.body).refreshToken, 'old-refresh');
+    return Response.json({ accessToken: token, refreshToken: 'rotated-refresh', refreshTokenExpiresAt: expires });
+  };
+  const response = await load('src/app/api/auth/refresh/route.ts').POST(new NextRequest('https://campus.test/api/auth/refresh', { headers: { cookie: 'campuscore_refresh=old-refresh' } }));
+  assert.equal(response.status, 200);
+  assert.equal(response.cookies.get('campuscore_refresh').value, 'rotated-refresh');
+  assert.equal(response.cookies.get('campuscore_refresh').expires.getTime(), expires*1000);
+});
+test('revoked refresh clears both session cookies', async () => {
+  globalThis.fetch = async () => Response.json({}, { status: 401 });
+  const response = await load('src/app/api/auth/refresh/route.ts').POST(new NextRequest('https://campus.test/api/auth/refresh', { headers: { cookie: 'campuscore_refresh=revoked' } }));
+  assert.equal(response.status, 401);
+  assert.equal(response.cookies.get('campuscore_token').value, '');
+  assert.equal(response.cookies.get('campuscore_refresh').value, '');
+});
+test('logout revokes backend refresh token and clears cookies', async () => {
+  cookieJar.set('campuscore_refresh', 'active-refresh');
+  globalThis.fetch = async (url, options) => {
+    assert(url.endsWith('/api/v1/auth/logout'));
+    assert.equal(JSON.parse(options.body).refreshToken, 'active-refresh');
+    return new Response(null, { status: 204 });
+  };
+  const response = await load('src/app/api/auth/logout/route.ts').POST();
+  assert.equal(response.status, 200);
+  assert.equal(response.cookies.get('campuscore_token').value, '');
+  assert.equal(response.cookies.get('campuscore_refresh').value, '');
+});
+test('logout reports failed revocation without keeping local cookies', async () => {
+  cookieJar.set('campuscore_refresh', 'active-refresh');
+  globalThis.fetch = async () => { throw Error('offline'); };
+  const response = await load('src/app/api/auth/logout/route.ts').POST();
+  assert.equal(response.status, 503); assert.equal(response.cookies.get('campuscore_refresh').value, '');
+});
+test('expired access with refresh cookie routes through server refresh', async () => {
+  const response = await load('src/middleware.ts').middleware(new NextRequest('https://campus.test/admin/academic', { headers: { cookie: 'campuscore_refresh=refresh' } }));
+  assert.equal(new URL(response.headers.get('location')).pathname, '/auth/refresh');
 });

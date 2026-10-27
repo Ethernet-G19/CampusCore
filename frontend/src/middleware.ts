@@ -6,6 +6,11 @@ export async function middleware(request: NextRequest) {
   const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;
   const payload = token ? await verifyToken(token) : null;
   if (!payload) {
+    if (request.cookies.get('campuscore_refresh')?.value) {
+      const refresh = new URL('/auth/refresh', request.url);
+      refresh.searchParams.set('next', request.nextUrl.pathname + request.nextUrl.search);
+      return NextResponse.redirect(refresh);
+    }
     const response = NextResponse.redirect(new URL('/auth/login', request.url));
     response.cookies.delete(AUTH_COOKIE_NAME);
     return response;

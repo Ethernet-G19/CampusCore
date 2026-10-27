@@ -89,5 +89,19 @@ npm run build
 
 The tests execute frontend handlers and middleware with mocked backend responses;
 they do not validate backend password storage, account creation, or mail delivery.
-Real sign-in requires the backend login endpoint to be available. Token refresh
-and live academic API authentication are separate integration work.
+Real sign-in requires the backend login endpoint to be available. Refresh is implemented server-side through `/api/auth/refresh` and automatically
+when protected navigation has an expired access cookie. Cookies use the exact
+access and refresh expirations returned by Spring Boot. Logout revokes the current
+refresh token before clearing cookies. Live academic API authentication remains
+separate integration work.
+
+
+Backend registration accepts firstName, lastName, and an 8-character-minimum
+password (up to 72 UTF-8 bytes for BCrypt). University email is the login username;
+there is no separate username field. Existing-account promotions require the
+existing password and preserve its hash. Login and refresh return
+`refreshTokenExpiresAt` as epoch seconds, in addition to the existing token fields.
+The frontend refuses incomplete token responses instead of inventing lifetimes.
+
+See `../docs/auth-review-verification.md` for real PostgreSQL, Spring Boot,
+production Next.js, and browser integration test instructions and evidence.

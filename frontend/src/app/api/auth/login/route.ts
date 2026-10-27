@@ -1,75 +1,31 @@
 import { NextResponse } from 'next/server';
-import { AUTH_COOKIE_NAME, verifyToken } from '@/lib/auth';
-
-const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:8080';
+import { BACKEND_URL, PRIVATE_HEADERS, sessionResponse } from '@/lib/session';
 
 export async function POST(request: Request) {
+  let body;
+  try { body = await request.json(); } catch {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400, headers: PRIVATE_HEADERS });
+  }
+  const { identifier, password } = body || {};
+  if (typeof identifier !== 'string' || !identifier.trim() || typeof password !== 'string' || !password) {
+    return NextResponse.json({ error: 'Email and password are required' }, { status: 400, headers: PRIVATE_HEADERS });
+  }
   try {
-    const { identifier, password } = await request.json();
-
-    if (typeof identifier !== 'string' || !identifier.trim() || typeof password !== 'string' || !password) {
-      return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
-    }
-
-    const backendRes = await fetch(`${BACKEND_URL}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: identifier, password }),
+    const backend = await fetch(`${BACKEND_URL}/api/v1/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+      body: JSON.stringify({ email: identifier.trim(), password }),
     });
-
-    // Improved HTTP error handling
-    if (!backendRes.ok) {
-      const status = backendRes.status;
-      if (status === 401 || status === 403) {
-        return NextResponse.json({ error: 'Invalid credentials or disabled account' }, { status: 401 });
-      }
-      if (status === 404) {
-        return NextResponse.json({ error: 'Account not found' }, { status: 404 });
-      }
-      return NextResponse.json({ error: 'Authentication failed' }, { status: status >= 500 ? 502 : 400 });
+    if (!backend.ok) {
+      const credentialError = [400, 401, 403, 404].includes(backend.status);
+      return NextResponse.json({ error: credentialError ? 'Invalid email or password' : 'Authentication service unavailable' },
+        { status: credentialError ? 401 : 502, headers: PRIVATE_HEADERS });
     }
-
-    const data = await backendRes.json();
-    const { accessToken, refreshToken } = data;
-
-    if (!accessToken) {
-      return NextResponse.json({ error: 'Invalid token response from server' }, { status: 502 });
+    let data;
+    try { data = await backend.json(); } catch {
+      return NextResponse.json({ error: 'Invalid authentication response' }, { status: 502, headers: PRIVATE_HEADERS });
     }
-
-    const payload = await verifyToken(accessToken);
-    if (!payload) {
-      return NextResponse.json({ error: 'Invalid authentication token from server' }, { status: 502 });
-    }
-
-    const response = NextResponse.json({ success: true, role: payload.role });
-
-    // Set Access Token Cookie
-    response.cookies.set({
-      name: AUTH_COOKIE_NAME,
-      value: accessToken,
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      expires: new Date((payload.exp as number) * 1000),
-      path: '/',
-    });
-
-    // Handle refresh token lifecycle
-    if (refreshToken) {
-      response.cookies.set({
-        name: 'campuscore_refresh',
-        value: refreshToken,
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        maxAge: 60 * 60 * 24 * 7, // 7 days
-        path: '/',
-      });
-    }
-
-    return response;
-
+    return await sessionResponse(data) || NextResponse.json({ error: 'Invalid authentication response' }, { status: 502, headers: PRIVATE_HEADERS });
   } catch {
-    return NextResponse.json({ error: 'Authentication service unavailable' }, { status: 503 });
+    return NextResponse.json({ error: 'Authentication service unavailable' }, { status: 503, headers: PRIVATE_HEADERS });
   }
 }

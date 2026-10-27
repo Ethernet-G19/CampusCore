@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import LogoutButton from "./LogoutButton";
 import { AcademicTab } from "@/types/academic";
 import { Bars3Icon } from "@/components/common/Icons";
 
@@ -44,6 +45,7 @@ export default function Header({ currentTab, onOpenMobileMenu }: HeaderProps) {
         </div>
       </div>
 
+      <LogoutButton />
       {/* Right: Administrator Pill (matching Figma) */}
       <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 shadow-sm">
         <div className="w-6 h-6 rounded-full bg-[#dff2f5] text-[#007b8a] font-bold text-[11px] flex items-center justify-center">

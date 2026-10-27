@@ -1,4 +1,4 @@
-import { jwtVerify } from 'jose';
+import { jwtVerify } from 'jose/jwt/verify';
 
 export const AUTH_COOKIE_NAME = 'campuscore_token';
 export const INVITATION_COOKIE_NAME = 'campuscore_invitation';

@@ -56,6 +56,11 @@ function ActivateForm() {
       return;
     }
 
+    if (new TextEncoder().encode(password).length > 72) {
+      setErrors({ form: 'Password is too long. Please use a shorter password.' });
+      return;
+    }
+
     if (password !== confirmPassword) {
       setErrors({ form: 'Passwords do not match.' });
       return;

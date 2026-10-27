@@ -24,7 +24,7 @@ export async function POST(request: Request) {
       const status = backendRes.status;
       
       // Map backend validation or invalid token errors cleanly
-      if (status === 400 || status === 401 || status === 403) {
+      if ([400, 401, 403, 404, 409].includes(status)) {
         return NextResponse.json(
           { error: 'Invalid, expired, or previously used invitation' },
           { status: 400 }
