@@ -1,6 +1,7 @@
 package com.campuscore.backend.controller;
 
 import com.campuscore.backend.dto.AuthTokenResponse;
+import com.campuscore.backend.dto.LoginRequest;
 import com.campuscore.backend.dto.RedeemMagicLinkRequest;
 import com.campuscore.backend.dto.RefreshTokenRequest;
 import com.campuscore.backend.service.AuthService;
@@ -19,6 +20,17 @@ public class AuthController {
 
     public AuthController(AuthService authService) {
         this.authService = authService;
+    }
+
+    @PostMapping("/login")
+    public ResponseEntity<AuthTokenResponse> login(@Valid @RequestBody LoginRequest request) {
+        return ResponseEntity.ok(authService.login(request));
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(@Valid @RequestBody RefreshTokenRequest request) {
+        authService.logout(request.getRefreshToken());
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/magic-link/redeem")

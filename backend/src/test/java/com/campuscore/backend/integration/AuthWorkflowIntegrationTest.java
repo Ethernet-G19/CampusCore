@@ -1,0 +1,191 @@
+package com.campuscore.backend.integration;
+
+import com.campuscore.backend.BackendApplication;
+import com.campuscore.backend.entity.*;
+import com.campuscore.backend.enums.Role;
+import com.campuscore.backend.repository.*;
+import com.campuscore.backend.util.SecurityUtils;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.mail.Multipart;
+import jakarta.mail.Part;
+import jakarta.mail.internet.MimeMessage;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.*;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.nio.file.*;
+import java.security.SecureRandom;
+import java.sql.DriverManager;
+import java.time.Instant;
+import java.util.*;
+import java.util.regex.Pattern;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@EnabledIfEnvironmentVariable(named = "IAM_INTEGRATION_TESTS", matches = "true")
+@SpringBootTest(classes = BackendApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = {"debug=false", "logging.level.root=WARN", "logging.level.org.springframework=WARN", "logging.level.org.hibernate=WARN"})
+class AuthWorkflowIntegrationTest {
+    private static final String SCHEMA = "iam_review_" + UUID.randomUUID().toString().replace("-", "");
+    private static final String URL = System.getenv().getOrDefault("IAM_TEST_DB_URL", "jdbc:postgresql://localhost:5432/postgres");
+    private static final String DB_USER = System.getenv().getOrDefault("IAM_TEST_DB_USER", "postgres");
+    private static final String DB_PASSWORD = System.getenv().getOrDefault("IAM_TEST_DB_PASSWORD", "");
+    private static final String PASSWORD = "Registration-" + UUID.randomUUID();
+    private static final String KEY;
+    static { byte[] bytes = new byte[64]; new SecureRandom().nextBytes(bytes); KEY = Base64.getEncoder().encodeToString(bytes); }
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry properties) throws Exception {
+        try (var connection = DriverManager.getConnection(URL, DB_USER, DB_PASSWORD); var sql = connection.createStatement()) {
+            sql.execute("CREATE SCHEMA " + SCHEMA);
+        }
+        properties.add("spring.datasource.url", () -> URL + (URL.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA);
+        properties.add("spring.datasource.username", () -> DB_USER);
+        properties.add("spring.datasource.password", () -> DB_PASSWORD);
+        properties.add("spring.flyway.default-schema", () -> SCHEMA);
+        properties.add("application.security.jwt.secret-key", () -> KEY);
+    }
+    @AfterAll static void cleanup() throws Exception {
+        assertTrue(SCHEMA.matches("iam_review_[a-f0-9]{32}"));
+        try (var connection = DriverManager.getConnection(URL, DB_USER, DB_PASSWORD); var sql = connection.createStatement()) {
+            sql.execute("DROP SCHEMA " + SCHEMA + " CASCADE");
+        }
+    }
+    @org.springframework.boot.test.web.server.LocalServerPort int port;
+    @Autowired TestRestTemplate http;
+    @Autowired ObjectMapper json;
+    @Autowired UserRepository users;
+    @Autowired FacultyRepository faculties;
+    @Autowired DegreeRepository degrees;
+    @Autowired BatchRepository batches;
+    @Autowired MagicLinkTokenRepository invitations;
+    @Autowired PasswordEncoder passwords;
+    @MockitoBean JavaMailSender mail;
+
+    User account(Role role) {
+        User user = new User(); user.setEmail(UUID.randomUUID() + "@university.test");
+        user.setFirstName("Integration"); user.setLastName("Reviewer"); user.setRole(role);
+        user.setActivated(true); user.setPassword(passwords.encode(PASSWORD));
+        return users.saveAndFlush(user);
+    }
+    ResponseEntity<String> post(String path, Object body, String jwt) {
+        HttpHeaders headers = new HttpHeaders(); headers.setContentType(MediaType.APPLICATION_JSON);
+        if (jwt != null) headers.setBearerAuth(jwt);
+        return http.exchange(path, HttpMethod.POST, new HttpEntity<>(body, headers), String.class);
+    }
+    JsonNode ok(ResponseEntity<String> response) throws Exception {
+        assertEquals(200, response.getStatusCode().value(), response.getBody());
+        return json.readTree(response.getBody());
+    }
+    JsonNode login(User user) throws Exception {
+        return ok(post("/api/v1/auth/login", Map.of("email", user.getEmail().toUpperCase(), "password", PASSWORD), null));
+    }
+    Map<String, String> registration(String token, String password) {
+        return Map.of("token", token, "firstName", "Registered", "lastName", "User", "password", password);
+    }
+    String invitation(String email, Role role, Faculty faculty, Batch batch, Instant expiry) {
+        String raw = UUID.randomUUID().toString(); MagicLinkToken token = new MagicLinkToken();
+        token.setTokenHash(SecurityUtils.hashToken(raw)); token.setEmail(email); token.setAssignedRole(role);
+        token.setFaculty(faculty); token.setBatch(batch); token.setExpiresAt(expiry); invitations.saveAndFlush(token);
+        return raw;
+    }
+    String content(Part part) throws Exception {
+        Object body = part.getContent(); if (body instanceof String text) return text;
+        StringBuilder text = new StringBuilder();
+        if (body instanceof Multipart multi) for (int i=0;i<multi.getCount();i++) text.append(content(multi.getBodyPart(i)));
+        return text.toString();
+    }
+    @Test void registrationLoginRefreshLogoutAndEmailWorkflow() throws Exception {
+        when(mail.createMimeMessage()).thenAnswer(call -> new MimeMessage((jakarta.mail.Session)null));
+        User admin = account(Role.SYSTEM_ADMIN);
+        Faculty faculty = faculties.saveAndFlush(new Faculty(null, "Integration " + UUID.randomUUID()));
+        String email = UUID.randomUUID() + "@university.test";
+        String adminJwt = login(admin).get("accessToken").asText();
+        ok(post("/api/v1/admin/appoint-faculty-admin", Map.of("email", email, "role", "FACULTY_ADMIN", "facultyId", faculty.getId()), adminJwt));
+        ArgumentCaptor<MimeMessage> message = ArgumentCaptor.forClass(MimeMessage.class); verify(mail).send(message.capture());
+        String html = content(message.getValue());
+        var match = Pattern.compile("/register\\?token=([a-f0-9-]+)").matcher(html);
+        assertTrue(match.find(), "Email must contain registration URL"); String token = match.group(1);
+        assertTrue(html.contains("48 hours"));
+        MagicLinkToken persisted = invitations.findByTokenHash(SecurityUtils.hashToken(token)).orElseThrow();
+        assertTrue(persisted.getExpiresAt().isAfter(Instant.now().plusSeconds(47*3600)));
+        ok(post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null));
+        User registered = users.findByEmailIgnoreCase(email).orElseThrow();
+        assertNotEquals(PASSWORD, registered.getPassword()); assertTrue(passwords.matches(PASSWORD, registered.getPassword()));
+        assertEquals(Role.FACULTY_ADMIN, registered.getRole()); assertEquals(faculty.getId(), registered.getFaculty().getId());
+        assertTrue(registered.isActivated());
+        assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null).getStatusCode().value());
+        assertEquals(401, post("/api/v1/auth/login", Map.of("email", email, "password", "incorrect"), null).getStatusCode().value());
+        JsonNode session = login(registered);
+        assertTrue(session.get("refreshTokenExpiresAt").asLong() > Instant.now().getEpochSecond());
+        String refresh = session.get("refreshToken").asText();
+        JsonNode rotated = ok(post("/api/v1/auth/refresh", Map.of("refreshToken", refresh), null));
+        assertNotEquals(refresh, rotated.get("refreshToken").asText());
+        assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", refresh), null).getStatusCode().value());
+        assertEquals(204, post("/api/v1/auth/logout", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
+        assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
+    }
+    @Test void invalidExpiredInvitationsAndInactiveLoginAreRejected() throws Exception {
+        assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration("invalid", PASSWORD), null).getStatusCode().value());
+        String token = invitation(UUID.randomUUID()+"@university.test", Role.STUDENT, null, null, Instant.now().minusSeconds(1));
+        assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null).getStatusCode().value());
+        User inactive = account(Role.STUDENT); inactive.setActivated(false); users.saveAndFlush(inactive);
+        assertEquals(401, post("/api/v1/auth/login", Map.of("email", inactive.getEmail(), "password", PASSWORD), null).getStatusCode().value());
+        var absent = post("/api/v1/auth/login", Map.of("email", "absent@university.test", "password", PASSWORD), null);
+        assertEquals(401, absent.getStatusCode().value());
+        assertEquals("Invalid email or password", json.readTree(absent.getBody()).get("message").asText());
+    }
+    @Test void existingStudentPromotionPreservesPassword() throws Exception {
+        Faculty faculty = faculties.saveAndFlush(new Faculty(null, "Promotion " + UUID.randomUUID()));
+        Degree degree = degrees.saveAndFlush(new Degree(null, "Degree", faculty));
+        Batch batch = batches.saveAndFlush(new Batch(null, "Batch", "2026", degree));
+        User student = account(Role.STUDENT); student.setFaculty(faculty); student.setDegree(degree); student.setBatch(batch); users.saveAndFlush(student);
+        String hash = student.getPassword();
+        String token = invitation(student.getEmail(), Role.SUB_REP, faculty, batch, Instant.now().plusSeconds(3600));
+        assertEquals(401, post("/api/v1/auth/magic-link/redeem", registration(token, "different-password"), null).getStatusCode().value());
+        ok(post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null));
+        User promoted = users.findByEmailIgnoreCase(student.getEmail()).orElseThrow();
+        assertEquals(hash, promoted.getPassword()); assertEquals(Role.SUB_REP, promoted.getRole());
+    }
+    @Test void allRolesIssueRealJwtAndBackendIndependentlyRestrictsFacultyWrites() throws Exception {
+        Map<String, String> tokens = new LinkedHashMap<>();
+        for (Role role : Role.values()) {
+            User user = account(role); String jwt = login(user).get("accessToken").asText(); tokens.put(role.name(), jwt);
+            int status = post("/api/v1/faculties", Map.of("name", "Auth " + UUID.randomUUID()), jwt).getStatusCode().value();
+            assertEquals(role == Role.SYSTEM_ADMIN ? 201 : 403, status);
+        }
+        String fixturePath = System.getenv("IAM_TEST_FIXTURE_PATH");
+        if (fixturePath != null) {
+            User admin = account(Role.SYSTEM_ADMIN);
+            String email = UUID.randomUUID()+"@university.test";
+            String token = invitation(email, Role.STUDENT, null, null, Instant.now().plusSeconds(3600));
+            String browserEmail = UUID.randomUUID()+"@university.test";
+            String browserToken = invitation(browserEmail, Role.STUDENT, null, null, Instant.now().plusSeconds(3600));
+            Files.writeString(Path.of(fixturePath), json.writeValueAsString(Map.of(
+                    "secret", KEY, "tokens", tokens, "email", admin.getEmail(), "password", PASSWORD,
+                    "invitation", token, "invitedEmail", email, "browserInvitation", browserToken, "browserEmail", browserEmail)));
+            if ("true".equals(System.getenv("IAM_NEXT_INTEGRATION"))) {
+                ProcessBuilder builder = new ProcessBuilder("node", "tests/live-auth.integration.mjs");
+                builder.directory(Path.of("../frontend").toFile()); builder.redirectErrorStream(true);
+                builder.environment().put("IAM_TEST_FIXTURE_PATH", fixturePath);
+                builder.environment().put("BACKEND_URL", "http://localhost:" + port);
+                Process process = builder.start();
+                boolean completed = process.waitFor(120, java.util.concurrent.TimeUnit.SECONDS);
+                if (!completed) process.destroyForcibly();
+                assertTrue(completed, "Next.js integration timed out");
+                System.out.print(new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                assertEquals(0, process.exitValue(), "Next.js must accept actual Spring Boot authentication responses");
+            }
+        }
+    }
+}

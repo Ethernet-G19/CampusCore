@@ -77,6 +77,18 @@ public class RefreshTokenService {
     }
 
     @Transactional
+    public void revokeToken(String rawToken) {
+        String hash = SecurityUtils.hashToken(rawToken);
+        refreshTokenRepository.findUserIdByTokenHash(hash).ifPresent(userId -> {
+            refreshTokenRepository.lockUser(userId);
+            refreshTokenRepository.findForUpdateByTokenHash(hash).ifPresent(token -> {
+                token.setRevoked(true);
+                refreshTokenRepository.save(token);
+            });
+        });
+    }
+
+    @Transactional
     public void revokeAllUserTokens(User user) {
         refreshTokenRepository.lockUser(user.getId());
         refreshTokenRepository.revokeAllByUser(user);
