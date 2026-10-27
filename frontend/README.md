@@ -58,3 +58,50 @@ fields, name lengths, duplicate names and four-digit years; inspect submission
 payloads in the console; search/filter; follow cohort links; verify parent deletion
 restrictions, then delete children before parents; refresh to check persistence;
 repeat at a mobile viewport. Keep the backend stopped during mock testing.
+
+
+## Authentication and secure routing (Ticket 4)
+
+Set server-only `JWT_SECRET` to the same Base64-encoded signing key as the
+backend's `JWT_SECRET_KEY`. Do not use `NEXT_PUBLIC_` for signing secrets.
+`BACKEND_URL` defaults to `http://localhost:8080`.
+
+The frontend forwards credentials to `POST /api/v1/auth/login` and expects
+`accessToken` and optional `refreshToken`. Access JWTs must have a signature,
+expiry, subject, and recognized role. Both `ROLE_SYSTEM_ADMIN` (the current backend
+claim) and `SYSTEM_ADMIN` normalize to the System Admin role. Middleware protects
+`/admin/*` for System Admins and `/dashboard/*` for authenticated users.
+
+Registration links use `/auth/activate?token=...`; `/register?token=...` is also
+supported for current backend emails. The token is removed from the address bar
+and retained in a separate HttpOnly invitation cookie. It is submitted only to
+the redemption endpoint, never treated as a login token. Successful activation
+clears it and redirects to sign-in. Cookies use Secure in production; serve the
+production application over HTTPS.
+
+Run the focused regression tests from `frontend`:
+
+```sh
+node --test tests/auth.test.mjs
+npm run lint
+npm run build
+```
+
+The tests execute frontend handlers and middleware with mocked backend responses;
+they do not validate backend password storage, account creation, or mail delivery.
+Real sign-in requires the backend login endpoint to be available. Refresh is implemented server-side through `/api/auth/refresh` and automatically
+when protected navigation has an expired access cookie. Cookies use the exact
+access and refresh expirations returned by Spring Boot. Logout revokes the current
+refresh token before clearing cookies. Live academic API authentication remains
+separate integration work.
+
+
+Backend registration accepts firstName, lastName, and an 8-character-minimum
+password (up to 72 UTF-8 bytes for BCrypt). University email is the login username;
+there is no separate username field. Existing-account promotions require the
+existing password and preserve its hash. Login and refresh return
+`refreshTokenExpiresAt` as epoch seconds, in addition to the existing token fields.
+The frontend refuses incomplete token responses instead of inventing lifetimes.
+
+See `../docs/auth-review-verification.md` for real PostgreSQL, Spring Boot,
+production Next.js, and browser integration test instructions and evidence.

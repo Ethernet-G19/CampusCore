@@ -1,6 +1,9 @@
 package com.campuscore.backend.service;
 
 import com.campuscore.backend.dto.AuthTokenResponse;
+import com.campuscore.backend.dto.LoginRequest;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.authentication.BadCredentialsException;
 import com.campuscore.backend.dto.RedeemMagicLinkRequest;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Faculty;
@@ -29,14 +32,17 @@ public class AuthService {
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
 
+    private final PasswordEncoder passwordEncoder;
+
     public AuthService(MagicLinkTokenRepository magicLinkTokenRepository,
                        UserRepository userRepository,
                        JwtService jwtService,
-                       RefreshTokenService refreshTokenService) {
+                       RefreshTokenService refreshTokenService, PasswordEncoder passwordEncoder) {
         this.magicLinkTokenRepository = magicLinkTokenRepository;
         this.userRepository = userRepository;
         this.jwtService = jwtService;
         this.refreshTokenService = refreshTokenService;
+        this.passwordEncoder = passwordEncoder;
     }
 
     @Transactional
@@ -50,7 +56,7 @@ public class AuthService {
         }
 
         User user = userRepository.findWithOrganizationByEmailIgnoreCase(invitation.getEmail())
-                .map(existing -> activateOrPromote(existing, invitation))
+                .map(existing -> activateOrPromote(existing, invitation, request.getPassword()))
                 .orElseGet(() -> createUser(request, invitation));
         user = userRepository.saveAndFlush(user);
 
@@ -59,6 +65,28 @@ public class AuthService {
 
         RefreshToken refreshToken = refreshTokenService.createRefreshToken(user);
         return tokenResponse(user, refreshToken);
+    }
+
+    @Transactional
+    public AuthTokenResponse login(LoginRequest request) {
+        User user = userRepository.findWithOrganizationByEmailIgnoreCase(request.email().trim())
+                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
+        if (!user.isEnabled() || !user.isAccountNonLocked() || !user.isAccountNonExpired()
+                || !user.isCredentialsNonExpired() || !passwordMatches(request.password(), user.getPassword())) {
+            throw new BadCredentialsException("Invalid email or password");
+        }
+        return tokenResponse(user, refreshTokenService.createRefreshToken(user));
+    }
+
+    private boolean passwordMatches(String raw, String hash) {
+        if (raw == null || hash == null) return false;
+        try { return passwordEncoder.matches(raw, hash); }
+        catch (IllegalArgumentException ex) { return false; }
+    }
+
+    @Transactional
+    public void logout(String rawRefreshToken) {
+        refreshTokenService.revokeToken(rawRefreshToken);
     }
 
     @Transactional
@@ -78,11 +106,12 @@ public class AuthService {
         if (invitation.getBatch() != null) {
             user.setDegree(invitation.getBatch().getDegree());
         }
+        user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setActivated(true);
         return user;
     }
 
-    private User activateOrPromote(User user, MagicLinkToken invitation) {
+    private User activateOrPromote(User user, MagicLinkToken invitation, String password) {
         Role invitedRole = invitation.getAssignedRole();
         boolean sameOrganization = Objects.equals(idOf(user.getFaculty()), idOf(invitation.getFaculty()))
                 && Objects.equals(idOf(user.getBatch()), idOf(invitation.getBatch()));
@@ -100,6 +129,14 @@ public class AuthService {
             throw new InvalidOperationException("The existing account cannot be assigned the invited role.");
         }
 
+        // Invitation-based role changes are not password-reset credentials.
+        if (user.getPassword() == null) {
+            if (user.isEnabled()) throw new InvalidOperationException("Existing account requires password recovery.");
+            user.setPassword(passwordEncoder.encode(password));
+        } else if (!passwordMatches(password, user.getPassword())) {
+            throw new BadCredentialsException("Invalid email or password");
+        }
+
         user.setRole(invitedRole);
         user.setFaculty(invitation.getFaculty());
         user.setBatch(invitation.getBatch());
@@ -111,7 +148,8 @@ public class AuthService {
     }
 
     private AuthTokenResponse tokenResponse(User user, RefreshToken refreshToken) {
-        return new AuthTokenResponse(jwtService.generateToken(user), refreshToken.getRawToken(), "Bearer");
+        return new AuthTokenResponse(jwtService.generateToken(user), refreshToken.getRawToken(), "Bearer",
+                refreshToken.getExpiryDate() == null ? null : refreshToken.getExpiryDate().getEpochSecond());
     }
 
     private UUID idOf(Faculty faculty) {

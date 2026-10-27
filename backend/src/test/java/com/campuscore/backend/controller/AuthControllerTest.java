@@ -41,6 +41,7 @@ class AuthControllerTest {
         RedeemMagicLinkRequest request = new RedeemMagicLinkRequest();
         request.setToken("one-time-token");
         request.setFirstName("New");
+        request.setPassword("test-password-123");
         request.setLastName("Rep");
         when(authService.redeemMagicLink(any(RedeemMagicLinkRequest.class)))
                 .thenReturn(new AuthTokenResponse("signed.jwt.value", "refresh-value", "Bearer"));

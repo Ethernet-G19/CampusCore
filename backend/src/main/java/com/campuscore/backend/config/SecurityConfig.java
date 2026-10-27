@@ -43,6 +43,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint((request, response, exception) -> response.sendError(401))
                         .accessDeniedHandler((request, response, exception) -> response.sendError(403)))
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/v1/auth/**", "/api/v1/magic-links/**").permitAll()
                         .requestMatchers("/api/v1/admin/appoint-faculty-admin").hasRole("SYSTEM_ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN", "MAIN_REP")

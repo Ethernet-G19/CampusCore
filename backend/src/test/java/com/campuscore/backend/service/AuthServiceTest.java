@@ -52,7 +52,7 @@ class AuthServiceTest {
         jwtService = new JwtService();
         ReflectionTestUtils.setField(jwtService, "secretKey", JWT_SECRET);
         ReflectionTestUtils.setField(jwtService, "jwtExpiration", 900000L);
-        authService = new AuthService(magicLinkTokenRepository, userRepository, jwtService, refreshTokenService);
+        authService = new AuthService(magicLinkTokenRepository, userRepository, jwtService, refreshTokenService, new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder());
 
         faculty = new Faculty(UUID.randomUUID(), "Computing");
         Degree degree = new Degree(UUID.randomUUID(), "Software Engineering", faculty);
@@ -152,6 +152,7 @@ class AuthServiceTest {
         RedeemMagicLinkRequest request = new RedeemMagicLinkRequest();
         request.setToken(RAW_TOKEN);
         request.setFirstName("Rep");
+        request.setPassword("test-password-123");
         request.setLastName("User");
         return request;
     }

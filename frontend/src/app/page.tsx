@@ -1,5 +1,5 @@
-import AcademicDashboard from "@/components/academic/AcademicDashboard";
+import { redirect } from 'next/navigation';
 
-export default function Home() {
-  return <AcademicDashboard />;
+export default function HomePage() {
+  redirect('/auth/login');
 }
