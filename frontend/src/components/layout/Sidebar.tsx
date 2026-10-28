@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { AcademicTab } from "@/types/academic";
 import { XMarkIcon } from "@/components/common/Icons";
 
@@ -119,6 +120,13 @@ export default function Sidebar({
               </button>
             );
           })}
+          <Link
+            href="/dashboard/notices"
+            onClick={onCloseMobile}
+            className="block rounded-xl px-3 py-2.5 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800 sm:text-[13px]"
+          >
+            Noticeboard
+          </Link>
         </nav>
 
         {/* Bottom system indicator */}

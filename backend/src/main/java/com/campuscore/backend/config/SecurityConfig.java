@@ -45,6 +45,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/v1/auth/**", "/api/v1/magic-links/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/notices")
+                                .hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN")
                         .requestMatchers("/api/v1/admin/appoint-faculty-admin").hasRole("SYSTEM_ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN", "MAIN_REP")
                         .requestMatchers(HttpMethod.GET, "/api/v1/faculties", "/api/v1/faculties/**",

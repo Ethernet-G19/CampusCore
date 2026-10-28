@@ -34,6 +34,7 @@ class SecurityRegressionTest {
     }
     @RestController static class Endpoints {
         @RequestMapping({"/api/v1/faculties", "/api/v1/degrees", "/api/v1/batches",
+                "/api/v1/notices",
                 "/api/v1/admin/appoint-rep", "/api/v1/admin/appoint-faculty-admin",
                 "/api/v1/admin/invite-student"})
         String academic() { return "ok"; }
@@ -84,6 +85,17 @@ class SecurityRegressionTest {
     }
     @Test void studentCanRead() throws Exception {
         mvc.perform(get("/api/v1/faculties").header("Authorization","Bearer "+jwt.generateToken(user))).andExpect(status().isOk());
+    }
+    @Test void noticesAreReadableByAllAuthenticatedRolesButPublishableOnlyByAdmins() throws Exception {
+        String bearer = "Bearer " + jwt.generateToken(user);
+        mvc.perform(get("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isForbidden());
+        user.setRole(Role.MAIN_REP);
+        mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isForbidden());
+        user.setRole(Role.FACULTY_ADMIN);
+        mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isOk());
+        user.setRole(Role.SYSTEM_ADMIN);
+        mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isOk());
     }
     @Test void missingJwtIs401() throws Exception { mvc.perform(get("/api/v1/faculties")).andExpect(status().isUnauthorized()); }
     @Test void malformedJwtIs401() throws Exception { mvc.perform(get("/api/v1/faculties").header("Authorization","Bearer garbage")).andExpect(status().isUnauthorized()); }
