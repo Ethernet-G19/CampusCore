@@ -1,0 +1,100 @@
+🚀 **CampusCore — Sprint 2 Kickoff & Task Distribution**
+
+Hey team! Sprint 1 is completed, and we're moving into **Sprint 2 (November 15–28, 2026)**.
+
+Our next major milestone is the **December 21 Code Review**. The goal is to prioritize the Spring Boot backend and Next.js web application, then continue with the dedicated React Native mobile application in later sprints.
+
+✅ **Sprint 1 Noticeboard PR #35 has been merged into `main`.**
+
+After reviewing the project proposal, Figma workflows, and codebase dependencies, here's the recommended Sprint 2 distribution.
+
+**Sprint 2 Tickets**
+
+**Ticket 6 — Manjitha**
+Governance Polling Engine + Batch/Degree Notice Scoping
+
+- Poll creation, voting and results.
+- One-user-one-vote enforcement.
+- Batch/Degree-targeted notices.
+- Integration with our existing Noticeboard.
+- Coordinate Noticeboard changes with Senan.
+
+**Ticket 7 — Navanjana**
+Financial Ledger MVP + Shared Storage Service
+
+- Append-only financial transactions.
+- Faculty/Batch-scoped ledger.
+- Receipt upload and secure viewing.
+- Balance calculations.
+- Reusable StorageService for future modules.
+
+**Ticket 8 — Senan**
+Resource Booking MVP + Shared Desktop UI Shell
+
+Two separate PRs:
+
+- PR A: CampusCore Desktop Screen 0 layout — Sidebar, Header, role badges and responsive workspace.
+- PR B: Facility catalogue, booking requests, availability checking, approval/rejection and concurrency-safe APIs.
+
+The shared Desktop Shell will be prioritized early so everyone can reuse it.
+
+**Ticket 9 — Weerasinghe**
+Academic Calendar MVP + Limited Free Slot Matcher
+
+- Academic Calendar APIs and Month/Week/Agenda UI.
+- Faculty/Batch-specific calendar events.
+- Personal busy/free blocks.
+- Basic batch common-free-time calculation.
+- Advanced recurring scheduling deferred if necessary.
+
+**Ticket 10 — Jayasinghe**
+Bulk Onboarding + Representative Management
+
+- Bulk magic-link invitation dispatch.
+- Student activation status.
+- Batch roster management.
+- Sub-Rep promotion/demotion.
+- Strict batch and role authorization.
+
+---
+
+**Important Development Rules**
+
+🔹 Everyone works on their own feature branch. Never push directly to `main`.
+
+🔹 **Flyway:** Coordinate migration numbers before applying or merging. Never modify previously applied migrations or automatically renumber them at merge time.
+
+🔹 **Authentication:** Reuse our existing HttpOnly JWT + Next.js secure proxy architecture. Do not expose tokens to browser JavaScript.
+
+🔹 **Shared files:** Coordinate changes to Sidebar, Header, SecurityConfig, middleware and shared database models.
+
+🔹 **AI coding:** Continue the successful Sprint 1 method: discovery scan → implementation plan → small development stages → tests → review → PR.
+
+🔹 **Testing:** Check role permissions, faculty/batch isolation, API functionality, backend compilation, frontend build and actual PostgreSQL behavior.
+
+🔹 **PR review:** At least one teammate review before merging, with migration and security checks where applicable.
+
+---
+
+**Sprint 2 Schedule**
+
+- **Nov 15–17:** Planning, branch setup, Desktop Shell and backend groundwork.
+- **Nov 18–21:** Core backend APIs, database schemas and tests.
+- **Nov 22–25:** Frontend integration and UI implementation.
+- **Nov 26–27:** Integration tests, PR reviews and fixes.
+- **Nov 28:** Sprint 2 demo and closure.
+
+**Deferred to Sprint 3:** Resource Drive, QR Ticketing, Lost & Found, and advanced features not included in our Sprint 2 MVPs.
+
+---
+
+**Before we start, please confirm:**
+
+1. Everyone agrees with their assigned Sprint 2 ticket and scope.
+2. Who will coordinate Flyway migrations?
+3. Everyone agrees Senan will manage the early shared Desktop Shell PR.
+4. Advanced features beyond our MVPs can move to Sprint 3 if needed.
+
+Once we confirm these decisions, we'll finalize the GitHub issues and start implementation from the latest `main`.
+
+Let's keep each ticket isolated, tested, and reviewable so integration is smoother than Sprint 1. 💪
