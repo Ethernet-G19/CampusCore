@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -45,7 +46,9 @@ public class BatchService {
                     "Batch with name '" + trimmedName + "' already exists in degree '" + degree.getName() + "'");
         }
 
-        Batch savedBatch = batchRepository.save(new Batch(trimmedName, requestDto.getYear().trim(), degree));
+        Batch batch = new Batch(trimmedName, requestDto.getYear().trim(), degree);
+        batch.setBatchNumber(normalizeBatchNumber(requestDto.getBatchNumber()));
+        Batch savedBatch = batchRepository.save(batch);
         return BatchResponseDto.fromEntity(savedBatch);
     }
 
@@ -109,6 +112,7 @@ public class BatchService {
 
         batch.setName(trimmedName);
         batch.setYear(requestDto.getYear().trim());
+        batch.setBatchNumber(normalizeBatchNumber(requestDto.getBatchNumber()));
         batch.setDegree(degree);
         return BatchResponseDto.fromEntity(batchRepository.save(batch));
     }
@@ -133,6 +137,13 @@ public class BatchService {
     private Batch findBatch(UUID id) {
         return batchRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Batch not found with ID: " + id));
+    }
+
+    private String normalizeBatchNumber(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim().toUpperCase(Locale.ROOT);
     }
 
     private void requireBatchWriteAccess(User actor, UUID targetFacultyId) {

@@ -24,6 +24,7 @@ export interface DegreeResponseDto {
 export interface BatchRequestDto {
   name: string;
   year: string;
+  batchNumber?: string;
   degreeId: string;
 }
 
@@ -31,6 +32,7 @@ export interface BatchResponseDto {
   id: string;
   name: string;
   year: string;
+  batchNumber?: string | null;
   degreeId: string;
   degreeName: string;
 }

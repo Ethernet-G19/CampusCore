@@ -8,6 +8,7 @@ public class BatchResponseDto {
     private UUID id;
     private String name;
     private String year;
+    private String batchNumber;
     private UUID degreeId;
     private String degreeName;
 
@@ -22,13 +23,24 @@ public class BatchResponseDto {
         this.degreeName = degreeName;
     }
 
+    public BatchResponseDto(UUID id, String name, String year, String batchNumber,
+                            UUID degreeId, String degreeName) {
+        this.id = id;
+        this.name = name;
+        this.year = year;
+        this.batchNumber = batchNumber;
+        this.degreeId = degreeId;
+        this.degreeName = degreeName;
+    }
+
     public static BatchResponseDto fromEntity(Batch batch) {
         if (batch == null) {
             return null;
         }
         UUID dId = batch.getDegree() != null ? batch.getDegree().getId() : null;
         String dName = batch.getDegree() != null ? batch.getDegree().getName() : null;
-        return new BatchResponseDto(batch.getId(), batch.getName(), batch.getYear(), dId, dName);
+        return new BatchResponseDto(batch.getId(), batch.getName(), batch.getYear(),
+                batch.getBatchNumber(), dId, dName);
     }
 
     public UUID getId() {
@@ -53,6 +65,14 @@ public class BatchResponseDto {
 
     public void setYear(String year) {
         this.year = year;
+    }
+
+    public String getBatchNumber() {
+        return batchNumber;
+    }
+
+    public void setBatchNumber(String batchNumber) {
+        this.batchNumber = batchNumber;
     }
 
     public UUID getDegreeId() {

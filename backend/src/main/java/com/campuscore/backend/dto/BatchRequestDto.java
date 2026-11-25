@@ -15,7 +15,17 @@ public class BatchRequestDto {
     @NotBlank(message = "Year is required")
     @Pattern(regexp = "^\\d{4}$", message = "Year must be a 4-digit number")
     private String year;
+    
+    @Pattern(regexp = "^[Bb]\\d{1,6}$", message = "Batch number must look like B24")
+    private String batchNumber;
 
+    public String getBatchNumber() {
+        return batchNumber;
+    }
+
+    public void setBatchNumber(String batchNumber) {
+        this.batchNumber = batchNumber;
+    }
     @NotNull(message = "Degree ID is required")
     private UUID degreeId;
 
