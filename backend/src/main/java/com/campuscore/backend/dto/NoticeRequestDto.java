@@ -28,6 +28,9 @@ public class NoticeRequestDto {
     /** Only used for DEGREE_BATCH notices: which degree of the rep's cohort to target. */
     private UUID degreeId;
 
+    /** Optional poll attached to this notice. */
+    private PollRequestDto poll;
+
     public NoticeRequestDto() {
     }
 
@@ -67,6 +70,10 @@ public class NoticeRequestDto {
     public void setFacultyId(UUID facultyId) { this.facultyId = facultyId; }
 
     public UUID getDegreeId() { return degreeId; }
+
+    public PollRequestDto getPoll() { return poll; }
+
+    public void setPoll(PollRequestDto poll) { this.poll = poll; }
 
     public void setDegreeId(UUID degreeId) { this.degreeId = degreeId; }
 }

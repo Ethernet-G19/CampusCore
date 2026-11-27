@@ -47,6 +47,7 @@ class NoticeServiceTest {
     @Mock private FacultyRepository facultyRepository;
     @Mock private DegreeRepository degreeRepository;
     @Mock private BatchRepository batchRepository;
+    @Mock private PollService pollService;
     @InjectMocks private NoticeService noticeService;
 
     private Faculty computing;
@@ -301,6 +302,44 @@ class NoticeServiceTest {
                 new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
                         NoticeAudience.DEGREE_BATCH, null, UUID.randomUUID()), ACTOR_EMAIL));
         verify(noticeRepository, never()).save(any());
+    }
+
+    @Test
+    void repNoticeWithPollCreatesThePollAndReturnsASummary() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        when(noticeRepository.save(any(Notice.class))).thenAnswer(call -> {
+            Notice n = call.getArgument(0);
+            n.setId(UUID.randomUUID());
+            return n;
+        });
+        com.campuscore.backend.dto.PollRequestDto pollRequest = new com.campuscore.backend.dto.PollRequestDto(
+                "Who leads?", java.time.Instant.now().plusSeconds(3600), List.of("A", "B"));
+        com.campuscore.backend.entity.Poll created = new com.campuscore.backend.entity.Poll(
+                new Notice(), "Who leads?", pollRequest.getClosesAt());
+        created.setId(UUID.randomUUID());
+        when(pollService.createPoll(any(Notice.class), any())).thenReturn(created);
+        NoticeRequestDto request = new NoticeRequestDto("Vote", "Please vote",
+                NoticeCategory.ACADEMIC, NoticeAudience.BATCH, null);
+        request.setPoll(pollRequest);
+
+        NoticeResponseDto response = noticeService.publishNotice(request, ACTOR_EMAIL);
+
+        verify(pollService, times(1)).createPoll(any(Notice.class), eq(pollRequest));
+        assertNotNull(response.getPoll());
+        assertEquals("Who leads?", response.getPoll().question());
+    }
+
+    @Test
+    void invalidPollErrorReachesTheCallerSoTheTransactionRollsBack() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        when(noticeRepository.save(any(Notice.class))).thenAnswer(call -> call.getArgument(0));
+        when(pollService.createPoll(any(Notice.class), any()))
+                .thenThrow(new NoticeValidationException("A poll needs between 2 and 10 options"));
+        NoticeRequestDto request = new NoticeRequestDto("Vote", "Please vote",
+                NoticeCategory.ACADEMIC, NoticeAudience.BATCH, null);
+        request.setPoll(new com.campuscore.backend.dto.PollRequestDto("Q", null, List.of("only")));
+
+        assertThrows(NoticeValidationException.class, () -> noticeService.publishNotice(request, ACTOR_EMAIL));
     }
 
     private Batch cohortBatch(Faculty faculty, String degreeName, String batchNumber) {

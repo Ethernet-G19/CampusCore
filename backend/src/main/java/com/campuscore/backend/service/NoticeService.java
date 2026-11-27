@@ -6,6 +6,7 @@ import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.Notice;
+import com.campuscore.backend.entity.Poll;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.NoticeAudience;
 import com.campuscore.backend.enums.NoticeCategory;
@@ -33,15 +34,17 @@ public class NoticeService {
     private final FacultyRepository facultyRepository;
     private final DegreeRepository degreeRepository;
     private final BatchRepository batchRepository;
+    private final PollService pollService;
 
     public NoticeService(NoticeRepository noticeRepository, UserRepository userRepository,
                          FacultyRepository facultyRepository, DegreeRepository degreeRepository,
-                         BatchRepository batchRepository) {
+                         BatchRepository batchRepository, PollService pollService) {
         this.noticeRepository = noticeRepository;
         this.userRepository = userRepository;
         this.facultyRepository = facultyRepository;
         this.degreeRepository = degreeRepository;
         this.batchRepository = batchRepository;
+        this.pollService = pollService;
     }
 
     public NoticeResponseDto publishNotice(NoticeRequestDto request, String actorEmail) {
@@ -61,7 +64,15 @@ public class NoticeService {
             notice.setFaculty(resolveAndValidateAudience(request, actor));
         }
 
-        return NoticeResponseDto.fromEntity(noticeRepository.save(notice));
+        Notice saved = noticeRepository.save(notice);
+        NoticeResponseDto response = NoticeResponseDto.fromEntity(saved);
+        if (request.getPoll() != null) {
+            Poll poll = pollService.createPoll(saved, request.getPoll());
+            if (poll != null) {
+                response.setPoll(NoticeResponseDto.PollSummary.fromEntity(poll));
+            }
+        }
+        return response;
     }
 
     @Transactional(readOnly = true)
