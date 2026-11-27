@@ -2,15 +2,18 @@ package com.campuscore.backend.service;
 
 import com.campuscore.backend.dto.NoticeRequestDto;
 import com.campuscore.backend.dto.NoticeResponseDto;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.Notice;
 import com.campuscore.backend.entity.User;
-import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.enums.NoticeAudience;
 import com.campuscore.backend.enums.NoticeCategory;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.NoticeValidationException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
+import com.campuscore.backend.repository.BatchRepository;
+import com.campuscore.backend.repository.DegreeRepository;
 import com.campuscore.backend.repository.FacultyRepository;
 import com.campuscore.backend.repository.NoticeRepository;
 import com.campuscore.backend.repository.UserRepository;
@@ -28,18 +31,22 @@ public class NoticeService {
     private final NoticeRepository noticeRepository;
     private final UserRepository userRepository;
     private final FacultyRepository facultyRepository;
+    private final DegreeRepository degreeRepository;
+    private final BatchRepository batchRepository;
 
     public NoticeService(NoticeRepository noticeRepository, UserRepository userRepository,
-                         FacultyRepository facultyRepository) {
+                         FacultyRepository facultyRepository, DegreeRepository degreeRepository,
+                         BatchRepository batchRepository) {
         this.noticeRepository = noticeRepository;
         this.userRepository = userRepository;
         this.facultyRepository = facultyRepository;
+        this.degreeRepository = degreeRepository;
+        this.batchRepository = batchRepository;
     }
 
     public NoticeResponseDto publishNotice(NoticeRequestDto request, String actorEmail) {
         User actor = loadActor(actorEmail);
-        requirePublisher(actor);
-        Faculty faculty = resolveAndValidateAudience(request, actor);
+        requirePublisher(actor, request.getAudience());
 
         Notice notice = new Notice();
         notice.setTitle(request.getTitle().trim());
@@ -47,12 +54,17 @@ public class NoticeService {
         notice.setCategory(request.getCategory());
         notice.setAudience(request.getAudience());
         notice.setAuthor(actor);
-        notice.setFaculty(faculty);
+
+        if (isBatchAudience(request.getAudience())) {
+            applyBatchScope(notice, request, actor);
+        } else {
+            notice.setFaculty(resolveAndValidateAudience(request, actor));
+        }
 
         return NoticeResponseDto.fromEntity(noticeRepository.save(notice));
     }
 
-        @Transactional(readOnly = true)
+    @Transactional(readOnly = true)
     public List<NoticeResponseDto> getNotices(NoticeCategory category, String actorEmail) {
         User actor = loadActor(actorEmail);
         List<Notice> notices;
@@ -91,13 +103,81 @@ public class NoticeService {
                 .orElseThrow(() -> new AccessDeniedException("Authenticated account was not found."));
     }
 
-    private void requirePublisher(User actor) {
+    private boolean isBatchAudience(NoticeAudience audience) {
+        return audience == NoticeAudience.BATCH || audience == NoticeAudience.DEGREE_BATCH;
+    }
+
+    private void requirePublisher(User actor, NoticeAudience audience) {
+        if (isBatchAudience(audience)) {
+            if (actor.getRole() != Role.MAIN_REP && actor.getRole() != Role.SUB_REP) {
+                throw new AccessDeniedException("Only Main Reps and Sub Reps can publish batch notices.");
+            }
+            return;
+        }
         if (actor.getRole() != Role.SYSTEM_ADMIN && actor.getRole() != Role.FACULTY_ADMIN) {
             throw new AccessDeniedException("Your role is read-only for notices.");
         }
     }
 
+    /**
+     * Batch scope is derived entirely from the rep's own account. The request may only
+     * choose a degree (for DEGREE_BATCH); faculty and batch number are never taken from it.
+     */
+    private void applyBatchScope(Notice notice, NoticeRequestDto request, User actor) {
+        if (request.getCategory() != NoticeCategory.ACADEMIC) {
+            throw new NoticeValidationException("Batch notices must use the ACADEMIC category.");
+        }
+        if (request.getFacultyId() != null) {
+            throw new NoticeValidationException(
+                    "Batch notices must not specify a faculty; it is taken from your account.");
+        }
+
+        Batch ownBatch = actor.getBatch();
+        if (ownBatch == null || ownBatch.getDegree() == null || ownBatch.getDegree().getFaculty() == null) {
+            throw new AccessDeniedException("Your account is not assigned to a batch.");
+        }
+        String batchNumber = ownBatch.getBatchNumber();
+        if (batchNumber == null) {
+            throw new AccessDeniedException(
+                    "Your batch has no batch number yet. Ask an administrator to set it.");
+        }
+        Faculty faculty = ownBatch.getDegree().getFaculty();
+        notice.setFaculty(faculty);
+
+        if (request.getAudience() == NoticeAudience.BATCH) {
+            if (request.getDegreeId() != null) {
+                throw new NoticeValidationException("BATCH notices must not specify a degree.");
+            }
+            notice.setBatchNumber(batchNumber);
+            return;
+        }
+
+        UUID degreeId = request.getDegreeId();
+        if (degreeId == null) {
+            throw new NoticeValidationException("DEGREE_BATCH notices require a degree ID.");
+        }
+        Degree degree = degreeRepository.findById(degreeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Degree not found with ID: " + degreeId));
+        // A degree of another faculty looks exactly like a missing one (404, not 403).
+        if (degree.getFaculty() == null || !degree.getFaculty().getId().equals(faculty.getId())) {
+            throw new ResourceNotFoundException("Degree not found with ID: " + degreeId);
+        }
+        List<Batch> matches = batchRepository.findByDegreeIdAndBatchNumber(degree.getId(), batchNumber);
+        if (matches.isEmpty()) {
+            throw new NoticeValidationException("Your cohort has no batch in this degree.");
+        }
+        if (matches.size() > 1) {
+            throw new NoticeValidationException(
+                    "More than one batch in this degree has your batch number; ask an administrator to fix it.");
+        }
+        notice.setDegree(degree);
+        notice.setBatch(matches.get(0));
+    }
+
     private Faculty resolveAndValidateAudience(NoticeRequestDto request, User actor) {
+        if (request.getDegreeId() != null) {
+            throw new NoticeValidationException("A degree ID is only allowed for DEGREE_BATCH notices.");
+        }
         if (request.getAudience() == NoticeAudience.GENERAL) {
             if (request.getFacultyId() != null) {
                 throw new NoticeValidationException("GENERAL notices must not specify a faculty.");

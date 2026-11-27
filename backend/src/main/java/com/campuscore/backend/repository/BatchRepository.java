@@ -12,6 +12,8 @@ public interface BatchRepository extends JpaRepository<Batch, UUID> {
 
     List<Batch> findByDegreeId(UUID degreeId);
 
+    List<Batch> findByDegreeIdAndBatchNumber(UUID degreeId, String batchNumber);
+
     List<Batch> findByDegree_Faculty_Id(UUID facultyId);
 
     boolean existsByNameIgnoreCaseAndDegreeId(String name, UUID degreeId);

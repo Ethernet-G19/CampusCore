@@ -25,6 +25,9 @@ public class NoticeRequestDto {
 
     private UUID facultyId;
 
+    /** Only used for DEGREE_BATCH notices: which degree of the rep's cohort to target. */
+    private UUID degreeId;
+
     public NoticeRequestDto() {
     }
 
@@ -35,6 +38,12 @@ public class NoticeRequestDto {
         this.category = category;
         this.audience = audience;
         this.facultyId = facultyId;
+    }
+
+    public NoticeRequestDto(String title, String content, NoticeCategory category,
+                            NoticeAudience audience, UUID facultyId, UUID degreeId) {
+        this(title, content, category, audience, facultyId);
+        this.degreeId = degreeId;
     }
 
     public String getTitle() { return title; }
@@ -56,4 +65,8 @@ public class NoticeRequestDto {
     public UUID getFacultyId() { return facultyId; }
 
     public void setFacultyId(UUID facultyId) { this.facultyId = facultyId; }
+
+    public UUID getDegreeId() { return degreeId; }
+
+    public void setDegreeId(UUID degreeId) { this.degreeId = degreeId; }
 }

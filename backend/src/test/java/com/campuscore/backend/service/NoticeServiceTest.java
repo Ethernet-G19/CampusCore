@@ -5,6 +5,13 @@ import com.campuscore.backend.dto.NoticeResponseDto;
 import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.Notice;
 import com.campuscore.backend.entity.User;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.Degree;
+import com.campuscore.backend.exception.ResourceNotFoundException;
+import com.campuscore.backend.repository.BatchRepository;
+import com.campuscore.backend.repository.DegreeRepository;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import com.campuscore.backend.enums.NoticeAudience;
 import com.campuscore.backend.enums.NoticeCategory;
 import com.campuscore.backend.enums.Role;
@@ -27,6 +34,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +45,8 @@ class NoticeServiceTest {
     @Mock private NoticeRepository noticeRepository;
     @Mock private UserRepository userRepository;
     @Mock private FacultyRepository facultyRepository;
+    @Mock private DegreeRepository degreeRepository;
+    @Mock private BatchRepository batchRepository;
     @InjectMocks private NoticeService noticeService;
 
     private Faculty computing;
@@ -156,6 +166,153 @@ class NoticeServiceTest {
         noticeService.getNotices(NoticeCategory.CAMPUS_LIFE, ACTOR_EMAIL);
 
         verify(noticeRepository).findByCategoryOrderByCreatedAtDesc(NoticeCategory.CAMPUS_LIFE);
+    }
+
+        @Test
+    void mainRepPublishesBatchNoticeScopedFromOwnAccount() {
+        Batch own = cohortBatch(computing, "AI", "B24");
+        User rep = authorizeRep(Role.MAIN_REP, own);
+        when(noticeRepository.save(any(Notice.class))).thenAnswer(call -> call.getArgument(0));
+
+        noticeService.publishNotice(new NoticeRequestDto("Orientation", "All B24 attend",
+                NoticeCategory.ACADEMIC, NoticeAudience.BATCH, null), ACTOR_EMAIL);
+
+        ArgumentCaptor<Notice> captor = ArgumentCaptor.forClass(Notice.class);
+        verify(noticeRepository).save(captor.capture());
+        Notice saved = captor.getValue();
+        assertSame(rep, saved.getAuthor());
+        assertSame(computing, saved.getFaculty());
+        assertEquals("B24", saved.getBatchNumber());
+        assertNull(saved.getDegree());
+        assertNull(saved.getBatch());
+    }
+
+    @Test
+    void subRepPublishesDegreeBatchNoticeForOwnDegree() {
+        Batch own = cohortBatch(computing, "AI", "B24");
+        authorizeRep(Role.SUB_REP, own);
+        Degree degree = own.getDegree();
+        when(degreeRepository.findById(degree.getId())).thenReturn(Optional.of(degree));
+        when(batchRepository.findByDegreeIdAndBatchNumber(degree.getId(), "B24")).thenReturn(List.of(own));
+        when(noticeRepository.save(any(Notice.class))).thenAnswer(call -> call.getArgument(0));
+
+        noticeService.publishNotice(new NoticeRequestDto("Lab", "AI lab tomorrow",
+                NoticeCategory.ACADEMIC, NoticeAudience.DEGREE_BATCH, null, degree.getId()), ACTOR_EMAIL);
+
+        verify(noticeRepository).save(argThat(notice -> notice.getFaculty() == computing
+                && notice.getDegree() == degree && notice.getBatch() == own
+                && notice.getBatchNumber() == null));
+    }
+
+    @Test
+    void repCanTargetSiblingDegreeOfOwnCohort() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        Batch sibling = cohortBatch(computing, "IT", "B24");
+        Degree itDegree = sibling.getDegree();
+        when(degreeRepository.findById(itDegree.getId())).thenReturn(Optional.of(itDegree));
+        when(batchRepository.findByDegreeIdAndBatchNumber(itDegree.getId(), "B24")).thenReturn(List.of(sibling));
+        when(noticeRepository.save(any(Notice.class))).thenAnswer(call -> call.getArgument(0));
+
+        noticeService.publishNotice(new NoticeRequestDto("IT lab", "Details",
+                NoticeCategory.ACADEMIC, NoticeAudience.DEGREE_BATCH, null, itDegree.getId()), ACTOR_EMAIL);
+
+        verify(noticeRepository).save(argThat(notice -> notice.getBatch() == sibling
+                && notice.getDegree() == itDegree));
+    }
+
+    @Test
+    void repCannotPublishGeneralOrFacultyNotices() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.GENERAL, null), ACTOR_EMAIL));
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.FACULTY, computing.getId()), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+    }
+
+    @Test
+    void repWithoutBatchNumberCannotPublishBatchNotices() {
+        authorizeRep(Role.SUB_REP, cohortBatch(computing, "AI", null));
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.BATCH, null), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+    }
+
+    @Test
+    void repCannotTargetDegreeOfAnotherFaculty() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        Degree foreign = new Degree(UUID.randomUUID(), "Physics", science);
+        when(degreeRepository.findById(foreign.getId())).thenReturn(Optional.of(foreign));
+
+        assertThrows(ResourceNotFoundException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.DEGREE_BATCH, null, foreign.getId()), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+        verifyNoInteractions(batchRepository);
+    }
+
+    @Test
+    void repCannotTargetDegreeWithoutMatchingBatch() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        Degree degree = new Degree(UUID.randomUUID(), "ITM", computing);
+        when(degreeRepository.findById(degree.getId())).thenReturn(Optional.of(degree));
+        when(batchRepository.findByDegreeIdAndBatchNumber(degree.getId(), "B24")).thenReturn(List.of());
+
+        assertThrows(NoticeValidationException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.DEGREE_BATCH, null, degree.getId()), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+    }
+
+    @Test
+    void batchNoticesMustUseAcademicCategory() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+
+        assertThrows(NoticeValidationException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.CAMPUS_LIFE,
+                        NoticeAudience.BATCH, null), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+    }
+
+    @Test
+    void batchNoticeRejectsSpoofedFaculty() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+
+        assertThrows(NoticeValidationException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.BATCH, science.getId()), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"SYSTEM_ADMIN", "FACULTY_ADMIN", "STUDENT"})
+    void nonRepsCannotPublishBatchNotices(Role role) {
+        authorize(role, computing);
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.BATCH, null), ACTOR_EMAIL));
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.DEGREE_BATCH, null, UUID.randomUUID()), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+    }
+
+    private Batch cohortBatch(Faculty faculty, String degreeName, String batchNumber) {
+        Degree degree = new Degree(UUID.randomUUID(), degreeName, faculty);
+        return new Batch(UUID.randomUUID(), "Batch " + degreeName, "2024", batchNumber, degree);
+    }
+
+    private User authorizeRep(Role role, Batch batch) {
+        User actor = authorize(role, batch.getDegree().getFaculty());
+        actor.setBatch(batch);
+        actor.setDegree(batch.getDegree());
+        return actor;
     }
 
     private User authorize(Role role, Faculty faculty) {
