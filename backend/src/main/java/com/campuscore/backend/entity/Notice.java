@@ -59,13 +59,27 @@ public class Notice {
     @JoinColumn(name = "author_id", nullable = false)
     private User author;
 
-    /**
-     * Optional: restricts the notice to a specific faculty.
-     * Null means the notice is available to all faculties (GENERAL audience).
+     /**
+     * Faculty scope. Null only for GENERAL notices. Set for FACULTY, BATCH and
+     * DEGREE_BATCH notices.
      */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "faculty_id")
     private Faculty faculty;
+
+    /** Set only for DEGREE_BATCH notices (one degree's batch). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "degree_id")
+    private Degree degree;
+
+    /** Set only for DEGREE_BATCH notices: the exact degree-specific batch row. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "batch_id")
+    private Batch batch;
+
+    /** Set only for BATCH notices: the overall cohort, e.g. "B24". */
+    @Column(name = "batch_number", length = 20)
+    private String batchNumber;
 
     /**
      * Set automatically on first persistence.
@@ -138,6 +152,29 @@ public class Notice {
 
     public void setFaculty(Faculty faculty) {
         this.faculty = faculty;
+    }
+        public Degree getDegree() {
+        return degree;
+    }
+
+    public void setDegree(Degree degree) {
+        this.degree = degree;
+    }
+
+    public Batch getBatch() {
+        return batch;
+    }
+
+    public void setBatch(Batch batch) {
+        this.batch = batch;
+    }
+
+    public String getBatchNumber() {
+        return batchNumber;
+    }
+
+    public void setBatchNumber(String batchNumber) {
+        this.batchNumber = batchNumber;
     }
 
     public Instant getCreatedAt() {

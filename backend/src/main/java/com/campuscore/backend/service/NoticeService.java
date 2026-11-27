@@ -5,6 +5,7 @@ import com.campuscore.backend.dto.NoticeResponseDto;
 import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.Notice;
 import com.campuscore.backend.entity.User;
+import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.enums.NoticeAudience;
 import com.campuscore.backend.enums.NoticeCategory;
 import com.campuscore.backend.enums.Role;
@@ -51,7 +52,7 @@ public class NoticeService {
         return NoticeResponseDto.fromEntity(noticeRepository.save(notice));
     }
 
-    @Transactional(readOnly = true)
+        @Transactional(readOnly = true)
     public List<NoticeResponseDto> getNotices(NoticeCategory category, String actorEmail) {
         User actor = loadActor(actorEmail);
         List<Notice> notices;
@@ -62,7 +63,14 @@ public class NoticeService {
                     : noticeRepository.findByCategoryOrderByCreatedAtDesc(category);
         } else {
             UUID facultyId = actor.getFaculty() != null ? actor.getFaculty().getId() : null;
-            if (facultyId == null) {
+            Batch batch = actor.getBatch();
+            if (batch != null) {
+                notices = category == null
+                        ? noticeRepository.findVisibleToBatchMember(
+                                facultyId, batch.getBatchNumber(), batch.getId())
+                        : noticeRepository.findVisibleToBatchMemberByCategory(
+                                category, facultyId, batch.getBatchNumber(), batch.getId());
+            } else if (facultyId == null) {
                 notices = category == null
                         ? noticeRepository.findByFacultyIsNullOrFaculty_IdOrderByCreatedAtDesc(null)
                         : noticeRepository.findByCategoryAndFacultyIsNullOrCategoryAndFaculty_IdOrderByCreatedAtDesc(

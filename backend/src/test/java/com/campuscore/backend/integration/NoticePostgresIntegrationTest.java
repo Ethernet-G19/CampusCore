@@ -13,6 +13,7 @@ import com.campuscore.backend.repository.NoticeRepository;
 import com.campuscore.backend.repository.UserRepository;
 import com.campuscore.backend.security.JwtService;
 import com.campuscore.backend.service.NoticeService;
+import com.campuscore.backend.repository.BatchRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = BackendApplication.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK,
         properties = {"spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.clean-disabled=true",
                 "spring.flyway.validate-on-migrate=true", "spring.flyway.baseline-on-migrate=false",
-                "spring.flyway.target=5", "spring.flyway.create-schemas=false"})
+                "spring.flyway.target=7", "spring.flyway.create-schemas=false"})
 @AutoConfigureMockMvc
 @Transactional
 class NoticePostgresIntegrationTest {
@@ -149,14 +150,14 @@ class NoticePostgresIntegrationTest {
     }
 
     @Test
-    void flywayAppliedV1ThroughV5AndInstalledValidatedCrossFieldConstraint() {
+    void flywayAppliedV1ThroughV7AndInstalledValidatedAudienceShapeConstraint() {
         assertEquals(SCHEMA, jdbc.queryForObject("SELECT current_schema()", String.class));
-        assertEquals(List.of("1", "2", "3", "4", "5"), jdbc.queryForList(
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7"), jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM pg_constraint
-                WHERE conrelid = 'notices'::regclass AND conname = 'ck_notice_faculty_audience' AND convalidated
+                WHERE conrelid = 'notices'::regclass AND conname = 'ck_notice_audience_shape' AND convalidated
                 """, Integer.class));
     }
 
@@ -289,6 +290,85 @@ class NoticePostgresIntegrationTest {
         assertEquals(List.of(facultyALife, generalLife), service.getNotices(
                 NoticeCategory.CAMPUS_LIFE, actor.getEmail()).stream().map(NoticeResponseDto::getId).toList());
     }
+    
+    @Autowired private BatchRepository batchRepository;
+
+    @Test
+    void studentsNeverSeeBatchNoticesOutsideTheirCohortOrBatch() {
+        UUID degreeAi = insertDegree(facultyA, "AI");
+        UUID degreeIt = insertDegree(facultyA, "IT");
+        UUID aiB24 = insertBatchRow(degreeAi, "B24", "B24");
+        UUID itB24 = insertBatchRow(degreeIt, "B24", "B24");
+        UUID aiB25 = insertBatchRow(degreeAi, "B25", "B25");
+        UUID degreeOther = insertDegree(facultyB, "AI");
+        UUID otherFacultyB24 = insertBatchRow(degreeOther, "B24", "B24");
+
+        UUID cohortB24 = insertScoped(NoticeAudience.BATCH, facultyA, null, null, "B24", 7);
+        UUID aiB24Only = insertScoped(NoticeAudience.DEGREE_BATCH, facultyA, degreeAi, aiB24, null, 8);
+
+        List<UUID> aiB24Student = visibleIds(studentIn(facultyA, aiB24));
+        assertTrue(aiB24Student.contains(cohortB24), "AI-B24 student must see the B24 cohort notice");
+        assertTrue(aiB24Student.contains(aiB24Only), "AI-B24 student must see the AI-B24 notice");
+
+        List<UUID> itB24Student = visibleIds(studentIn(facultyA, itB24));
+        assertTrue(itB24Student.contains(cohortB24), "IT-B24 student must see the B24 cohort notice");
+        assertFalse(itB24Student.contains(aiB24Only), "IT-B24 student must NOT see the AI-B24 notice");
+
+        List<UUID> aiB25Student = visibleIds(studentIn(facultyA, aiB25));
+        assertFalse(aiB25Student.contains(cohortB24), "B25 student must NOT see a B24 cohort notice");
+        assertFalse(aiB25Student.contains(aiB24Only), "B25 student must NOT see an AI-B24 notice");
+
+        List<UUID> otherFacultyStudent = visibleIds(studentIn(facultyB, otherFacultyB24));
+        assertFalse(otherFacultyStudent.contains(cohortB24), "Another faculty's B24 must NOT see this faculty's cohort notice");
+        assertFalse(otherFacultyStudent.contains(aiB24Only), "Another faculty must NOT see an AI-B24 notice");
+    }
+
+    @Test
+    void studentWithoutBatchNumberSeesNoCohortNotices() {
+        UUID degreeAi = insertDegree(facultyA, "AI");
+        UUID legacyBatch = insertBatchRow(degreeAi, "Legacy", null);
+        UUID cohortB24 = insertScoped(NoticeAudience.BATCH, facultyA, null, null, "B24", 7);
+
+        assertFalse(visibleIds(studentIn(facultyA, legacyBatch)).contains(cohortB24),
+                "A student whose batch has no batch_number must NOT see cohort notices");
+    }
+
+    private UUID insertDegree(Faculty faculty, String name) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO degrees (id, name, faculty_id) VALUES (?, ?, ?)",
+                id, name + " " + id, faculty.getId());
+        return id;
+    }
+
+    private UUID insertBatchRow(UUID degreeId, String name, String batchNumber) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO batches (id, name, year, degree_id, batch_number) VALUES (?, ?, '2024', ?, ?)",
+                id, name, degreeId, batchNumber);
+        return id;
+    }
+
+    private UUID insertScoped(NoticeAudience audience, Faculty faculty, UUID degreeId, UUID batchId,
+                              String batchNumber, int hour) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO notices (id, title, content, category, audience, author_id, faculty_id,
+                                     degree_id, batch_id, batch_number, created_at)
+                VALUES (?, ?, 'Details', 'ACADEMIC', ?, ?, ?, ?, ?, ?, ?)
+                """, id, "Scoped " + id, audience.name(), admin.getId(), faculty.getId(), degreeId, batchId,
+                batchNumber, Timestamp.from(Instant.parse("2026-01-01T00:00:00Z").plusSeconds(hour * 3600L)));
+        return id;
+    }
+
+    private User studentIn(Faculty faculty, UUID batchId) {
+        User student = account(Role.STUDENT, faculty);
+        student.setBatch(batchRepository.findById(batchId).orElseThrow());
+        return users.saveAndFlush(student);
+    }
+
+    private List<UUID> visibleIds(User student) {
+        return service.getNotices(NoticeCategory.ACADEMIC, student.getEmail())
+                .stream().map(NoticeResponseDto::getId).toList();
+    }
 
     private UUID insertNotice(NoticeCategory category, Faculty faculty, int hour) {
         UUID id = UUID.randomUUID();
@@ -315,7 +395,7 @@ class NoticePostgresIntegrationTest {
             statement.setObject(4, facultyId);
             SQLException failure = assertThrows(SQLException.class, statement::executeUpdate);
             assertEquals("23514", failure.getSQLState(), "Must fail the CHECK constraint, not an unrelated SQL error");
-            assertTrue(failure.getMessage().contains("ck_notice_faculty_audience"));
+            assertTrue(failure.getMessage().contains("ck_notice_audience_shape"));
         } finally {
             connection.rollback(savepoint);
             connection.releaseSavepoint(savepoint);
