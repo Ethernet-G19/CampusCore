@@ -91,8 +91,9 @@ before(async () => {
       const body = JSON.parse(raw); actor.posts.push(body);
       if (actor.postDelay) await pause(actor.postDelay);
       if (actor.postStatus) return reply(actor.postStatus, { message: 'Your role is read-only for notices.' });
-      const faculty = body.audience === 'FACULTY' ? [facultyA, facultyB].find((item) => item.id === body.facultyId) : null;
-      const notice = fixture(body.category, { ...body, authorId: actor.id, authorName: 'UI Test User',
+      const faculty = body.audience === 'FACULTY' ? [facultyA, facultyB].find((item) => item.id === body.facultyId) : body.audience === 'BATCH' ? actor.faculty : null;
+      const { poll, ...rest } = body;
+      const notice = fixture(body.category, { ...rest, ...(body.audience === 'BATCH' ? { batchNumber: 'B24' } : {}), ...(poll ? { poll: { pollId: randomUUID(), question: poll.question, closesAt: poll.closesAt, closedAt: null, open: true } } : {}), authorId: actor.id, authorName: 'UI Test User',
         facultyId: faculty?.id ?? null, facultyName: faculty?.name ?? null });
       actor.notices.push(notice); return reply(201, notice);
     } catch (error) {
@@ -176,7 +177,7 @@ test('unauthenticated Noticeboard redirects to the existing login', async () => 
   assert.equal(response.status, 307); assert.equal(new URL(response.headers.get('location')).pathname, '/auth/login');
 });
 
-for (const role of ['MAIN_REP', 'SUB_REP', 'STUDENT']) test(`${role} sees the live feed and no functional composer`, async (t) => {
+for (const role of ['STUDENT']) test(`${role} sees the live feed and no functional composer`, async (t) => {
   const { page } = await open(t, role, { notices: [fixture()] });
   await visible(page.getByRole('heading', { name: 'UI test notice' }));
   await visible(page.getByText('Your role has read-only access in Sprint 1.'));
@@ -382,4 +383,26 @@ for (const width of [320, 375, 768, 1440]) test(`feed and composer fit a ${width
   await page.screenshot({ path: path.join(outputDirectory, `campuscore-stage4-composer-${width}.png`), fullPage: true });
   const box = await page.getByRole('button', { name: 'Publish notice', exact: true }).boundingBox();
   assert.ok(box.width >= 44 && box.height >= 44, 'Publication must have an accessible touch target');
+});
+
+for (const role of ['MAIN_REP', 'SUB_REP']) test(`${role} publishes to My batch with an optional poll`, async (t) => {
+  const { page, actor } = await open(t, role);
+  await composer(page);
+  await visible(page.getByText('My batch (Academics)'));
+  assert.equal(await page.getByLabel('Audience', { exact: true }).count(), 0);
+  await fill(page, 'B24 orientation', 'All B24 students attend.');
+  await page.getByLabel('Add a poll to this notice').check();
+  await page.getByLabel('Poll question').fill('Which day suits you?');
+  await page.getByLabel('Poll option 1', { exact: true }).fill('Monday');
+  await page.getByLabel('Poll option 2', { exact: true }).fill('Tuesday');
+  const deadline = new Date(Date.now() + 86400000);
+  const local = new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  await page.getByLabel('Voting closes').fill(local);
+  await publish(page);
+  await visible(page.getByText('Notice published successfully.'));
+  const body = actor.posts[0];
+  assert.equal(body.audience, 'BATCH'); assert.equal(body.category, 'ACADEMIC'); assert.equal(body.facultyId, null);
+  assert.equal(body.poll.question, 'Which day suits you?');
+  assert.deepEqual(body.poll.options, ['Monday', 'Tuesday']);
+  assert.ok(Date.parse(body.poll.closesAt) > Date.now());
 });
