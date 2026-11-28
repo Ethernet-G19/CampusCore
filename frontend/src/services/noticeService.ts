@@ -1,8 +1,8 @@
 import type { NoticeCategory, NoticeRequestDto, NoticeResponseDto } from '@/types/notice';
 import { isNoticeCategory, parseNoticeList, parseNoticeRequest, parseNoticeResponse } from '@/lib/notice-contract';
 import { ApiError } from './api';
-import type { NoticeContext } from '@/types/notice-context';
-import { parseNoticeContext } from '@/lib/notice-context';
+import type { NoticeContext, NoticeDegree } from '@/types/notice-context';
+import { parseNoticeContext, parseNoticeDegrees } from '@/lib/notice-context';
 
 // The browser never reads a credential. The existing refresh endpoint rotates HttpOnly cookies.
 let refreshInFlight: Promise<void> | null = null;
@@ -66,4 +66,10 @@ export async function getNoticeContext(): Promise<NoticeContext> {
   const context = parseNoticeContext(await noticeRequest('/api/notices/context', { method: 'GET' }));
   if (!context) throw new ApiError(502, 'Bad Gateway', 'Invalid Noticeboard permissions response');
   return context;
+}
+
+export async function getNoticeDegrees(): Promise<NoticeDegree[]> {
+  const degrees = parseNoticeDegrees(await noticeRequest('/api/notices/degrees', { method: 'GET' }));
+  if (!degrees) throw new ApiError(502, 'Bad Gateway', 'Invalid degree options response');
+  return degrees;
 }

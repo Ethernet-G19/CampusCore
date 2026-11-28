@@ -43,6 +43,7 @@ export interface NoticeResponseDto {
   degreeId?: string | null;
   batchId?: string | null;
   batchNumber?: string | null;
+  degreeName?: string | null;
   poll?: PollSummaryDto | null;
 }
 /** Counts and percentages only. Matches Spring's PollResultsDto. No voter identity. */

@@ -31,6 +31,7 @@ public class NoticeResponseDto {
     private UUID degreeId;
     private UUID batchId;
     private String batchNumber;
+    private String degreeName;
     private PollSummary poll;
 
     public NoticeResponseDto() {
@@ -63,6 +64,7 @@ public class NoticeResponseDto {
         dto.degreeId = notice.getDegree() != null ? notice.getDegree().getId() : null;
         dto.batchId = notice.getBatch() != null ? notice.getBatch().getId() : null;
         dto.batchNumber = notice.getBatchNumber();
+                dto.degreeName = notice.getDegree() != null ? notice.getDegree().getName() : null;
         return dto;
     }
 
@@ -119,6 +121,9 @@ public class NoticeResponseDto {
     public void setBatchNumber(String batchNumber) { this.batchNumber = batchNumber; }
 
     public PollSummary getPoll() { return poll; }
+        public String getDegreeName() { return degreeName; }
+
+    public void setDegreeName(String degreeName) { this.degreeName = degreeName; }
 
     public void setPoll(PollSummary poll) { this.poll = poll; }
 }

@@ -1,4 +1,5 @@
 import type { NoticeResponseDto } from '@/types/notice';
+import { tabForAudience } from '@/lib/notice-tabs';
 import PollCard from './PollCard';
 
 export default function NoticeCard({ notice }: { notice: NoticeResponseDto }) {
@@ -6,12 +7,17 @@ export default function NoticeCard({ notice }: { notice: NoticeResponseDto }) {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Colombo',
   }).format(new Date(notice.createdAt));
   const initials = notice.authorName.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('');
+  const academics = tabForAudience(notice.audience) === 'ACADEMICS';
+  const scope = notice.audience === 'GENERAL' ? 'General · All campus'
+    : notice.audience === 'FACULTY' ? `Faculty · ${notice.facultyName}`
+    : notice.audience === 'BATCH' ? `Batch ${notice.batchNumber} · All degrees`
+    : `${notice.degreeName ?? 'Your degree'} · Your batch`;
   return (
     <article className="min-w-0 rounded-[20px] border border-slate-200/80 bg-white p-5 shadow-[0_7px_18px_rgba(26,51,77,0.04)] sm:p-6">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-        <span className={`rounded-full px-3 py-1 text-[11px] font-semibold ${notice.category === 'ACADEMIC'
+        <span className={`rounded-full px-3 py-1 text-[11px] font-semibold ${academics
           ? 'bg-indigo-50 text-indigo-700' : 'bg-cyan-50 text-cyan-800'}`}>
-          {notice.category === 'ACADEMIC' ? 'Academics' : 'Campus Life'}
+          {academics ? 'Academics' : 'Campus Life'}
         </span>
         <time dateTime={notice.createdAt} className="text-xs text-slate-500">{date} · Sri Lanka</time>
       </div>
@@ -24,7 +30,7 @@ export default function NoticeCard({ notice }: { notice: NoticeResponseDto }) {
           <span className="break-words text-xs font-medium text-[#3E6289]">{notice.authorName}</span>
         </div>
         <span className="max-w-full break-words rounded-full bg-slate-100 px-3 py-1 text-xs text-[#3E6289]">
-          {notice.audience === 'GENERAL' ? 'General · All campus' : `Faculty · ${notice.facultyName}`}
+          {scope}
         </span>
       </footer>
     </article>

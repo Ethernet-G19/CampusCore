@@ -84,7 +84,7 @@ function parsePollSummary(value: unknown): PollSummaryDto | null {
 export function parseNoticeResponse(value: unknown): NoticeResponseDto | null {
   if (!isObject(value)) return null;
   const { id, title, content, category, audience, authorId, authorName, facultyId, facultyName, createdAt,
-    degreeId, batchId, batchNumber, poll } = value;
+      degreeId, degreeName, batchId, batchNumber, poll } = value;
   if (typeof id !== 'string' || !uuid.test(id) || typeof title !== 'string' || typeof content !== 'string'
       || !isNoticeCategory(category) || !isNoticeAudience(audience)
       || typeof authorId !== 'string' || !uuid.test(authorId) || typeof authorName !== 'string'
@@ -103,6 +103,9 @@ export function parseNoticeResponse(value: unknown): NoticeResponseDto | null {
     if (!isUuid(degree) || !isUuid(batch) || number !== null) return null;
   } else if (degree !== null || batch !== null || number !== null) return null;
 
+  const name = degreeName ?? null;
+  if (name !== null && (typeof name !== 'string' || audience !== 'DEGREE_BATCH')) return null;
+
   let pollSummary: PollSummaryDto | null = null;
   if (poll != null) {
     pollSummary = parsePollSummary(poll);
@@ -113,6 +116,7 @@ export function parseNoticeResponse(value: unknown): NoticeResponseDto | null {
     facultyId: facultyId as string | null, facultyName: facultyName as string | null, createdAt,
     ...(degree !== null ? { degreeId: degree as string } : {}),
     ...(batch !== null ? { batchId: batch as string } : {}),
+    ...(name !== null ? { degreeName: name as string } : {}),
     ...(number !== null ? { batchNumber: number as string } : {}),
     ...(pollSummary ? { poll: pollSummary } : {}),
   };

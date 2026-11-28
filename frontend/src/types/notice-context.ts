@@ -8,4 +8,5 @@ export interface NoticeSession {
 }
 
 export interface NoticeFaculty { id: string; name: string }
+export type NoticeDegree = NoticeFaculty;
 export interface NoticeContext extends NoticeSession { faculties: NoticeFaculty[] }

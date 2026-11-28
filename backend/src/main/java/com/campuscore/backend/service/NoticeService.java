@@ -2,6 +2,7 @@ package com.campuscore.backend.service;
 
 import com.campuscore.backend.dto.NoticeRequestDto;
 import com.campuscore.backend.dto.NoticeResponseDto;
+import com.campuscore.backend.dto.DegreeOptionDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
@@ -22,8 +23,11 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -217,4 +221,28 @@ public class NoticeService {
         }
         return targetFaculty;
     }
+    /** Degrees a rep may target: only degrees of their own faculty that have exactly one batch row with their batch number. */
+@Transactional(readOnly = true)
+public List<DegreeOptionDto> getDegreeOptions(String actorEmail) {
+    User actor = loadActor(actorEmail);
+    requirePublisher(actor, NoticeAudience.DEGREE_BATCH);
+    Batch ownBatch = actor.getBatch();
+    if (ownBatch == null || ownBatch.getDegree() == null || ownBatch.getDegree().getFaculty() == null) {
+        throw new AccessDeniedException("Your account is not assigned to a batch.");
+    }
+    String batchNumber = ownBatch.getBatchNumber();
+    if (batchNumber == null) {
+        throw new AccessDeniedException("Your batch has no batch number yet. Ask an administrator to set it.");
+    }
+    UUID facultyId = ownBatch.getDegree().getFaculty().getId();
+    Map<UUID, List<Batch>> byDegree = batchRepository
+            .findByDegree_Faculty_IdAndBatchNumber(facultyId, batchNumber).stream()
+            .collect(Collectors.groupingBy(batch -> batch.getDegree().getId()));
+    return byDegree.values().stream()
+            .filter(rows -> rows.size() == 1) // two rows would make publishing fail, so don't offer it
+            .map(rows -> rows.get(0).getDegree())
+            .sorted(Comparator.comparing(Degree::getName, String.CASE_INSENSITIVE_ORDER))
+            .map(degree -> new DegreeOptionDto(degree.getId(), degree.getName()))
+            .toList();
+}
 }

@@ -2,6 +2,7 @@ package com.campuscore.backend.service;
 
 import com.campuscore.backend.dto.NoticeRequestDto;
 import com.campuscore.backend.dto.NoticeResponseDto;
+import com.campuscore.backend.dto.DegreeOptionDto;
 import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.Notice;
 import com.campuscore.backend.entity.User;
@@ -35,6 +36,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -365,5 +367,78 @@ class NoticeServiceTest {
         when(userRepository.findWithOrganizationByEmailIgnoreCase(ACTOR_EMAIL))
                 .thenReturn(Optional.of(actor));
         return actor;
+    }
+
+    // ---- degree options for DEGREE_BATCH (reps only) ----
+
+    private User degreeOptionsActor(Role role, Batch batch) {
+        User user = new User();
+        user.setRole(role);
+        user.setFaculty(computing);
+        user.setBatch(batch);
+        when(userRepository.findWithOrganizationByEmailIgnoreCase(ACTOR_EMAIL)).thenReturn(Optional.of(user));
+        return user;
+    }
+
+    private Batch cohortBatch(Degree degree, String batchNumber) {
+        return new Batch(UUID.randomUUID(), "Batch", "2024", batchNumber, degree);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"MAIN_REP", "SUB_REP"})
+    void repSeesOnlyTheDegreesOfTheirOwnCohortSortedByName(Role role) {
+        Degree it = new Degree(UUID.randomUUID(), "IT", computing);
+        Degree ai = new Degree(UUID.randomUUID(), "AI", computing);
+        Degree itm = new Degree(UUID.randomUUID(), "ITM", computing);
+        degreeOptionsActor(role, cohortBatch(it, "B24"));
+        when(batchRepository.findByDegree_Faculty_IdAndBatchNumber(computing.getId(), "B24"))
+                .thenReturn(List.of(cohortBatch(itm, "B24"), cohortBatch(it, "B24"), cohortBatch(ai, "B24")));
+
+        List<DegreeOptionDto> options = noticeService.getDegreeOptions(ACTOR_EMAIL);
+
+        assertEquals(List.of("AI", "IT", "ITM"), options.stream().map(DegreeOptionDto::name).toList());
+        assertEquals(List.of(ai.getId(), it.getId(), itm.getId()),
+                options.stream().map(DegreeOptionDto::id).toList());
+        verify(batchRepository).findByDegree_Faculty_IdAndBatchNumber(computing.getId(), "B24");
+    }
+
+    @Test
+    void aDegreeWithTwoBatchRowsForTheCohortIsNotOffered() {
+        Degree it = new Degree(UUID.randomUUID(), "IT", computing);
+        Degree ai = new Degree(UUID.randomUUID(), "AI", computing);
+        degreeOptionsActor(Role.MAIN_REP, cohortBatch(it, "B24"));
+        when(batchRepository.findByDegree_Faculty_IdAndBatchNumber(computing.getId(), "B24"))
+                .thenReturn(List.of(cohortBatch(it, "B24"), cohortBatch(it, "B24"), cohortBatch(ai, "B24")));
+
+        List<DegreeOptionDto> options = noticeService.getDegreeOptions(ACTOR_EMAIL);
+
+        assertEquals(List.of("AI"), options.stream().map(DegreeOptionDto::name).toList());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"STUDENT", "FACULTY_ADMIN", "SYSTEM_ADMIN"})
+    void nonRepsCannotListDegreeOptions(Role role) {
+        Degree it = new Degree(UUID.randomUUID(), "IT", computing);
+        degreeOptionsActor(role, cohortBatch(it, "B24"));
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.getDegreeOptions(ACTOR_EMAIL));
+        verifyNoInteractions(batchRepository);
+    }
+
+    @Test
+    void repWithoutABatchCannotListDegreeOptions() {
+        degreeOptionsActor(Role.MAIN_REP, null);
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.getDegreeOptions(ACTOR_EMAIL));
+        verifyNoInteractions(batchRepository);
+    }
+
+    @Test
+    void repWhoseBatchHasNoBatchNumberCannotListDegreeOptions() {
+        Degree it = new Degree(UUID.randomUUID(), "IT", computing);
+        degreeOptionsActor(Role.SUB_REP, cohortBatch(it, null));
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.getDegreeOptions(ACTOR_EMAIL));
+        verifyNoInteractions(batchRepository);
     }
 }

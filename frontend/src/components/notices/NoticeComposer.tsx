@@ -1,19 +1,19 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { createNotice } from '@/services/noticeService';
+import { useEffect, useRef, useState } from 'react';
+import { createNotice, getNoticeDegrees } from '@/services/noticeService';
 import { ApiError } from '@/services/api';
-import type { NoticeAudience, NoticeCategory, NoticeResponseDto, PollRequestDto } from '@/types/notice';
-import type { NoticeContext } from '@/types/notice-context';
+import { categoryForAudience } from '@/lib/notice-tabs';
+import type { NoticeAudience, NoticeResponseDto, PollRequestDto } from '@/types/notice';
+import type { NoticeContext, NoticeDegree } from '@/types/notice-context';
 
 interface Props {
   context: NoticeContext;
-  initialCategory: NoticeCategory;
   onPublished: (notice: NoticeResponseDto) => void;
   onClose: () => void;
 }
 
-/** Main and Sub Reps publish to their own batch only; the server derives faculty and batch from their account. */
+/** Main and Sub Reps publish to their own batch or one degree of it; the server derives faculty and batch from their account. */
 export function isRep(context: NoticeContext): boolean {
   return context.role === 'MAIN_REP' || context.role === 'SUB_REP';
 }
@@ -24,10 +24,9 @@ export function canPublish(context: NoticeContext): boolean {
 
 const fieldClass = 'mt-2 w-full min-w-0 rounded-xl border border-slate-200 bg-[#F3F6FA] px-4 py-3 text-sm text-[#172D49] outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:opacity-60';
 
-export default function NoticeComposer({ context, initialCategory, onPublished, onClose }: Props) {
+export default function NoticeComposer({ context, onPublished, onClose }: Props) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [category, setCategory] = useState<NoticeCategory>(initialCategory);
   const [audience, setAudience] = useState<NoticeAudience>(
     context.role === 'SYSTEM_ADMIN' ? 'GENERAL' : isRep(context) ? 'BATCH' : 'FACULTY');
   const [pollOn, setPollOn] = useState(false);
@@ -35,10 +34,22 @@ export default function NoticeComposer({ context, initialCategory, onPublished, 
   const [options, setOptions] = useState<string[]>(['', '']);
   const [closesAt, setClosesAt] = useState('');
   const [facultyId, setFacultyId] = useState('');
+  const [degreeId, setDegreeId] = useState('');
+  const [degrees, setDegrees] = useState<NoticeDegree[] | null>(null);
+  const [degreesError, setDegreesError] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const inFlight = useRef(false);
   const errorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isRep(context)) return;
+    let active = true;
+    getNoticeDegrees().then((value) => { if (active) setDegrees(value); })
+      .catch((cause) => { if (active) setDegreesError(cause instanceof ApiError ? cause.message : 'Unable to load your degrees.'); });
+    return () => { active = false; };
+  }, [context]);
+
   if (!canPublish(context)) return null;
 
   function showError(message: string) {
@@ -61,18 +72,22 @@ export default function NoticeComposer({ context, initialCategory, onPublished, 
       if (!closesAt || Number.isNaN(deadline.getTime()) || deadline.getTime() <= Date.now()) { showError('Choose a poll deadline in the future.'); return; }
       poll = { question: question.trim(), closesAt: deadline.toISOString(), options: cleaned };
     }
+    const target: NoticeAudience = context.role === 'FACULTY_ADMIN' ? 'FACULTY' : audience;
     const assignedFaculty = context.role === 'FACULTY_ADMIN' ? context.facultyId : facultyId;
-    if (audience === 'FACULTY' && (!assignedFaculty || (context.role === 'SYSTEM_ADMIN'
+    if (target === 'FACULTY' && (!assignedFaculty || (context.role === 'SYSTEM_ADMIN'
         && !context.faculties.some((faculty) => faculty.id === assignedFaculty)))) {
       showError('Select a valid faculty.'); return;
+    }
+    if (target === 'DEGREE_BATCH' && !(degrees ?? []).some((degree) => degree.id === degreeId)) {
+      showError('Select a degree from your batch.'); return;
     }
     inFlight.current = true;
     setPending(true); setError('');
     let notice: NoticeResponseDto;
     try {
-      notice = await createNotice({ title: title.trim(), content: content.trim(), category: isRep(context) ? 'ACADEMIC' : category,
-        audience: context.role === 'FACULTY_ADMIN' ? 'FACULTY' : isRep(context) ? 'BATCH' : audience,
-        facultyId: audience === 'GENERAL' || audience === 'BATCH' ? null : assignedFaculty, ...(poll ? { poll } : {}) });
+      notice = await createNotice({ title: title.trim(), content: content.trim(), category: categoryForAudience(target),
+        audience: target, facultyId: target === 'FACULTY' ? assignedFaculty : null,
+        ...(target === 'DEGREE_BATCH' ? { degreeId } : {}), ...(poll ? { poll } : {}) });
     } catch (cause) {
       showError(cause instanceof ApiError ? [cause.message, ...(cause.details ?? [])].join(' ')
         : 'Unable to publish this notice. Please retry.');
@@ -82,6 +97,8 @@ export default function NoticeComposer({ context, initialCategory, onPublished, 
     // Publication has succeeded even if a subsequent feed reload fails.
     onPublished(notice);
   }
+
+  const academicsAudience = audience === 'BATCH' || audience === 'DEGREE_BATCH';
 
   return (
     <section aria-labelledby="composer-heading" className="rounded-[24px] border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
@@ -113,23 +130,42 @@ export default function NoticeComposer({ context, initialCategory, onPublished, 
                 {context.faculties.length === 0 && <span className="mt-2 block text-xs text-slate-500">No faculties are available. You can still publish a General notice.</span>}
               </div>}
             </div>
-          ) : isRep(context) ? <div className="rounded-xl bg-cyan-50 p-4 text-sm text-cyan-900"><p className="font-semibold">My batch (Academics)</p><p className="mt-1 text-xs">Every student with your batch number, across all degrees of your faculty, can read this notice.</p></div> : <div className="rounded-xl bg-cyan-50 p-4 text-sm text-cyan-900">
-            <p className="font-semibold">Faculty audience · {context.facultyName}</p>
-            <p className="mt-1 text-xs">Only members of your assigned faculty can read this notice.</p>
-          </div>}
+          ) : isRep(context) ? (
+            <div className="space-y-4">
+              <div className="text-sm font-semibold text-[#172D49]">
+                <label htmlFor="notice-scope">Audience (Academics)</label>
+                <select id="notice-scope" className={fieldClass} value={audience} onChange={(event) => setAudience(event.target.value as NoticeAudience)}>
+                  <option value="BATCH">My whole batch · all degrees</option>
+                  <option value="DEGREE_BATCH">One degree in my batch</option>
+                </select>
+              </div>
+              {audience === 'DEGREE_BATCH' && <div className="text-sm font-semibold text-[#172D49]">
+                <label htmlFor="notice-degree">Degree</label>
+                <select id="notice-degree" className={fieldClass} required value={degreeId} onChange={(event) => setDegreeId(event.target.value)}>
+                  <option value="">Select a degree</option>
+                  {(degrees ?? []).map((degree) => <option key={degree.id} value={degree.id}>{degree.name}</option>)}
+                </select>
+                {degreesError && <span role="alert" className="mt-2 block text-xs text-red-700">{degreesError}</span>}
+                {!degreesError && degrees === null && <span className="mt-2 block text-xs text-slate-500">Loading your degrees…</span>}
+              </div>}
+              <p className="rounded-xl bg-cyan-50 p-4 text-xs text-cyan-900">{audience === 'BATCH'
+                ? 'Every student with your batch number, across all degrees of your faculty, can read this notice.'
+                : 'Only students of the chosen degree in your batch can read this notice.'}</p>
+            </div>
+          ) : (
+            <div className="rounded-xl bg-cyan-50 p-4 text-sm text-cyan-900">
+              <p className="font-semibold">Faculty audience · {context.facultyName}</p>
+              <p className="mt-1 text-xs">Only members of your assigned faculty can read this notice.</p>
+            </div>
+          )}
           <label className="block text-sm font-semibold text-[#172D49]">Notice title
             <input autoFocus required maxLength={255} className={fieldClass} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Give your notice a clear title" />
           </label>
-          <div className="text-sm font-semibold text-[#172D49]">
-            <label htmlFor="notice-category">Category</label>
-            <select id="notice-category" className={fieldClass} disabled={isRep(context)} value={isRep(context) ? 'ACADEMIC' : category} onChange={(event) => setCategory(event.target.value as NoticeCategory)}>
-              <option value="ACADEMIC">Academics</option><option value="CAMPUS_LIFE">Campus Life</option>
-            </select>
-          </div>
+          <p className="text-xs text-slate-500">Students will see this under the {academicsAudience ? 'Academics' : 'Campus Life'} tab.</p>
           <label className="block text-sm font-semibold text-[#172D49]">Notice content
             <textarea required rows={5} className={`${fieldClass} resize-y`} value={content} onChange={(event) => setContent(event.target.value)} placeholder="Write a helpful update for your community…" />
           </label>
-        <div className="rounded-xl border border-slate-200 p-4">
+          <div className="rounded-xl border border-slate-200 p-4">
             <label className="flex items-center gap-3 text-sm font-semibold text-[#172D49]">
               <input type="checkbox" checked={pollOn} onChange={(event) => setPollOn(event.target.checked)} />
               Add a poll to this notice

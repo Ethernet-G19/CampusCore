@@ -1,5 +1,6 @@
 package com.campuscore.backend.controller;
 
+import com.campuscore.backend.dto.DegreeOptionDto;
 import com.campuscore.backend.dto.NoticeRequestDto;
 import com.campuscore.backend.dto.NoticeResponseDto;
 import com.campuscore.backend.enums.NoticeCategory;
@@ -38,5 +39,9 @@ public class NoticeController {
     public ResponseEntity<List<NoticeResponseDto>> getNotices(
             @RequestParam(required = false) NoticeCategory category, Principal actor) {
         return ResponseEntity.ok(noticeService.getNotices(category, actor.getName()));
+    }
+    @GetMapping("/degree-options")
+    public ResponseEntity<List<DegreeOptionDto>> getDegreeOptions(Principal actor) {
+    return ResponseEntity.ok(noticeService.getDegreeOptions(actor.getName()));
     }
 }

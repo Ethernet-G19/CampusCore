@@ -15,6 +15,12 @@ const safeMessages = new Set([
   'Only System Admins can publish GENERAL notices.',
   'Your account is not assigned to a faculty.',
   'You cannot publish notices outside your faculty.',
+    'DEGREE_BATCH notices require a degree ID.',
+  'Your cohort has no batch in this degree.',
+  'Only Main Reps and Sub Reps can publish batch notices.',
+  'Your account is not assigned to a batch.',
+  'Your batch has no batch number yet. Ask an administrator to set it.',
+  'More than one batch in this degree has your batch number; ask an administrator to fix it.',
 ]);
 const safeDetails = new Set([
   'title: Title is required', 'title: Title must not exceed 255 characters',
@@ -41,7 +47,7 @@ function backendError(status: number, data: unknown) {
   if (status >= 500 || !data || typeof data !== 'object') return errorResponse(status);
   const { message, details } = data as Record<string, unknown>;
   const knownMessage = typeof message === 'string' && (safeMessages.has(message)
-    || (status === 404 && /^Faculty not found with ID: [0-9a-f-]{36}$/.test(message)));
+    || (status === 404 && /^(Faculty|Degree) not found with ID: [0-9a-f-]{36}$/.test(message)));
   const publicDetails = Array.isArray(details) ? details.filter((item): item is string =>
     typeof item === 'string' && safeDetails.has(item)) : [];
   return errorResponse(status, knownMessage ? message : undefined, publicDetails);
