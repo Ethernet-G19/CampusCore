@@ -45,3 +45,15 @@ export interface NoticeResponseDto {
   batchNumber?: string | null;
   poll?: PollSummaryDto | null;
 }
+/** Counts and percentages only. Matches Spring's PollResultsDto. No voter identity. */
+export interface PollResultsDto {
+  pollId: string;
+  noticeId: string;
+  question: string;
+  closesAt: string;
+  closedAt: string | null;
+  open: boolean;
+  totalVotes: number;
+  myVoteOptionId: string | null;
+  options: { id: string; text: string; votes: number; percentage: number }[];
+}
