@@ -18,6 +18,7 @@ import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.DegreeRepository;
 import com.campuscore.backend.repository.FacultyRepository;
 import com.campuscore.backend.repository.NoticeRepository;
+import com.campuscore.backend.repository.PollRepository;
 import com.campuscore.backend.repository.UserRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -39,16 +40,19 @@ public class NoticeService {
     private final DegreeRepository degreeRepository;
     private final BatchRepository batchRepository;
     private final PollService pollService;
+    private final PollRepository pollRepository;
 
     public NoticeService(NoticeRepository noticeRepository, UserRepository userRepository,
                          FacultyRepository facultyRepository, DegreeRepository degreeRepository,
-                         BatchRepository batchRepository, PollService pollService) {
+                         BatchRepository batchRepository, PollService pollService,
+                         PollRepository pollRepository) {
         this.noticeRepository = noticeRepository;
         this.userRepository = userRepository;
         this.facultyRepository = facultyRepository;
         this.degreeRepository = degreeRepository;
         this.batchRepository = batchRepository;
         this.pollService = pollService;
+        this.pollRepository = pollRepository;
     }
 
     public NoticeResponseDto publishNotice(NoticeRequestDto request, String actorEmail) {
@@ -110,7 +114,25 @@ public class NoticeService {
             }
         }
 
-        return notices.stream().map(NoticeResponseDto::fromEntity).toList();
+        return withPolls(notices);
+    }
+
+    /** One query loads the polls of every notice in the feed, then each summary is attached. */
+    private List<NoticeResponseDto> withPolls(List<Notice> notices) {
+        List<NoticeResponseDto> result = notices.stream().map(NoticeResponseDto::fromEntity).toList();
+        if (notices.isEmpty()) {
+            return result;
+        }
+        Map<UUID, Poll> pollsByNotice = pollRepository.findByNoticeIdIn(
+                notices.stream().map(Notice::getId).toList()).stream()
+                .collect(Collectors.toMap(poll -> poll.getNotice().getId(), poll -> poll, (a, b) -> a));
+        for (NoticeResponseDto dto : result) {
+            Poll poll = pollsByNotice.get(dto.getId());
+            if (poll != null) {
+                dto.setPoll(NoticeResponseDto.PollSummary.fromEntity(poll));
+            }
+        }
+        return result;
     }
 
     private User loadActor(String email) {

@@ -50,6 +50,7 @@ class NoticeServiceTest {
     @Mock private DegreeRepository degreeRepository;
     @Mock private BatchRepository batchRepository;
     @Mock private PollService pollService;
+    @Mock private com.campuscore.backend.repository.PollRepository pollRepository;
     @InjectMocks private NoticeService noticeService;
 
     private Faculty computing;
