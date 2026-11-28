@@ -1,4 +1,5 @@
 import type { NoticeResponseDto } from '@/types/notice';
+import PollCard from './PollCard';
 
 export default function NoticeCard({ notice }: { notice: NoticeResponseDto }) {
   const date = new Intl.DateTimeFormat('en-GB', {
@@ -16,6 +17,7 @@ export default function NoticeCard({ notice }: { notice: NoticeResponseDto }) {
       </div>
       <h3 className="break-words text-lg font-bold tracking-tight text-[#172D49] sm:text-xl">{notice.title}</h3>
       <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-slate-600 [overflow-wrap:anywhere]">{notice.content}</p>
+      {notice.poll && <PollCard poll={notice.poll} />}
       <footer className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-50 text-xs font-bold text-cyan-800">{initials}</span>
