@@ -1,0 +1,259 @@
+package com.campuscore.backend.service;
+
+import com.campuscore.backend.dto.CalendarEventRequestDto;
+import com.campuscore.backend.dto.CalendarEventResponseDto;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.CalendarEvent;
+import com.campuscore.backend.entity.Degree;
+import com.campuscore.backend.entity.Faculty;
+import com.campuscore.backend.entity.User;
+import com.campuscore.backend.enums.EventScope;
+import com.campuscore.backend.enums.Role;
+import com.campuscore.backend.exception.CalendarValidationException;
+import com.campuscore.backend.exception.ResourceNotFoundException;
+import com.campuscore.backend.repository.BatchRepository;
+import com.campuscore.backend.repository.CalendarEventRepository;
+import com.campuscore.backend.repository.DegreeRepository;
+import com.campuscore.backend.repository.FacultyRepository;
+import com.campuscore.backend.repository.UserRepository;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.zone.ZoneRulesException;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@Transactional
+public class CalendarService {
+
+    private static final String DEFAULT_ZONE = "Asia/Colombo";
+
+    private final CalendarEventRepository calendarEventRepository;
+    private final UserRepository userRepository;
+    private final FacultyRepository facultyRepository;
+    private final DegreeRepository degreeRepository;
+    private final BatchRepository batchRepository;
+
+    public CalendarService(
+            CalendarEventRepository calendarEventRepository,
+            UserRepository userRepository,
+            FacultyRepository facultyRepository,
+            DegreeRepository degreeRepository,
+            BatchRepository batchRepository
+    ) {
+        this.calendarEventRepository = calendarEventRepository;
+        this.userRepository = userRepository;
+        this.facultyRepository = facultyRepository;
+        this.degreeRepository = degreeRepository;
+        this.batchRepository = batchRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<CalendarEventResponseDto> getEvents(Instant from, Instant to, String actorEmail) {
+        validateTimeRange(from, to);
+        User actor = loadActor(actorEmail);
+
+        List<CalendarEvent> events;
+        if (actor.getRole() == Role.SYSTEM_ADMIN) {
+            events = calendarEventRepository.findOverlappingEventsForAdmin(from, to);
+        } else {
+            UUID facultyId = actor.getFaculty() != null ? actor.getFaculty().getId() : null;
+            UUID degreeId = actor.getDegree() != null ? actor.getDegree().getId() : null;
+            UUID batchId = actor.getBatch() != null ? actor.getBatch().getId() : null;
+            events = calendarEventRepository.findScopedEventsInRange(from, to, facultyId, degreeId, batchId);
+        }
+
+        return events.stream().map(CalendarEventResponseDto::fromEntity).toList();
+    }
+
+    public CalendarEventResponseDto createEvent(CalendarEventRequestDto request, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        requireEventCreatorRole(actor);
+        validateTimeRange(request.getStartTime(), request.getEndTime());
+        String zone = validateAndNormalizeZone(request.getTimezone());
+
+        ScopeTargets targets = resolveAndAuthorizeScope(request, actor);
+
+        CalendarEvent event = new CalendarEvent();
+        event.setTitle(request.getTitle().trim());
+        event.setDescription(request.getDescription() != null ? request.getDescription().trim() : null);
+        event.setEventType(request.getEventType());
+        event.setScope(request.getScope());
+        event.setFaculty(targets.faculty());
+        event.setDegree(targets.degree());
+        event.setBatch(targets.batch());
+        event.setStartTime(request.getStartTime());
+        event.setEndTime(request.getEndTime());
+        event.setTimezone(zone);
+        event.setCreatedBy(actor);
+
+        return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event));
+    }
+
+    public void deleteEvent(UUID eventId, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        CalendarEvent event = calendarEventRepository.findById(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Calendar event not found with ID: " + eventId));
+
+        if (!canModifyEvent(event, actor)) {
+            throw new AccessDeniedException("You do not have permission to delete this calendar event.");
+        }
+
+        calendarEventRepository.delete(event);
+    }
+
+    private User loadActor(String email) {
+        return userRepository.findWithOrganizationByEmailIgnoreCase(email)
+                .orElseThrow(() -> new AccessDeniedException("Authenticated account was not found."));
+    }
+
+    private void requireEventCreatorRole(User actor) {
+        if (actor.getRole() != Role.SYSTEM_ADMIN
+                && actor.getRole() != Role.FACULTY_ADMIN
+                && actor.getRole() != Role.MAIN_REP
+                && actor.getRole() != Role.SUB_REP) {
+            throw new AccessDeniedException("Your role is not authorized to create calendar events.");
+        }
+    }
+
+    private boolean canModifyEvent(CalendarEvent event, User actor) {
+        if (actor.getRole() == Role.SYSTEM_ADMIN) {
+            return true;
+        }
+        boolean isCreator = event.getCreatedBy() != null && event.getCreatedBy().getId().equals(actor.getId());
+        if (actor.getRole() == Role.FACULTY_ADMIN) {
+            return isCreator || (actor.getFaculty() != null
+                    && event.getFaculty() != null
+                    && actor.getFaculty().getId().equals(event.getFaculty().getId()));
+        }
+        if (actor.getRole() == Role.MAIN_REP || actor.getRole() == Role.SUB_REP) {
+            return isCreator;
+        }
+        return false;
+    }
+
+    private void validateTimeRange(Instant from, Instant to) {
+        if (from == null || to == null) {
+            throw new CalendarValidationException("Both 'from' and 'to' timestamps are required.");
+        }
+        if (!to.isAfter(from)) {
+            throw new CalendarValidationException("'to' timestamp must be after 'from' timestamp.");
+        }
+    }
+
+    private String validateAndNormalizeZone(String rawZone) {
+        if (rawZone == null || rawZone.isBlank()) {
+            return DEFAULT_ZONE;
+        }
+        String trimmed = rawZone.trim();
+        try {
+            ZoneId.of(trimmed);
+            return trimmed;
+        } catch (ZoneRulesException ex) {
+            throw new CalendarValidationException("Invalid timezone identifier: " + trimmed);
+        }
+    }
+
+    private ScopeTargets resolveAndAuthorizeScope(CalendarEventRequestDto request, User actor) {
+        EventScope scope = request.getScope();
+        Role role = actor.getRole();
+
+        Faculty faculty = null;
+        Degree degree = null;
+        Batch batch = null;
+
+        if (request.getBatchId() != null) {
+            batch = batchRepository.findById(request.getBatchId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Batch not found with ID: " + request.getBatchId()));
+            degree = batch.getDegree();
+            faculty = degree.getFaculty();
+        }
+
+        if (request.getDegreeId() != null) {
+            Degree requestedDegree = degreeRepository.findById(request.getDegreeId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Degree not found with ID: " + request.getDegreeId()));
+            if (degree != null && !degree.getId().equals(requestedDegree.getId())) {
+                throw new CalendarValidationException("Selected batch does not belong to the specified degree.");
+            }
+            degree = requestedDegree;
+            faculty = degree.getFaculty();
+        }
+
+        if (request.getFacultyId() != null) {
+            Faculty requestedFaculty = facultyRepository.findById(request.getFacultyId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Faculty not found with ID: " + request.getFacultyId()));
+            if (faculty != null && !faculty.getId().equals(requestedFaculty.getId())) {
+                throw new CalendarValidationException("Selected degree/batch does not belong to the specified faculty.");
+            }
+            faculty = requestedFaculty;
+        }
+
+        switch (scope) {
+            case GENERAL -> {
+                if (role != Role.SYSTEM_ADMIN) {
+                    throw new AccessDeniedException("Only System Admins can create GENERAL calendar events.");
+                }
+            }
+            case FACULTY -> {
+                if (faculty == null) {
+                    throw new CalendarValidationException("FACULTY scope requires a valid facultyId.");
+                }
+                if (role == Role.FACULTY_ADMIN) {
+                    requireSameFaculty(actor, faculty.getId());
+                } else if (role == Role.MAIN_REP || role == Role.SUB_REP) {
+                    throw new AccessDeniedException("Representatives cannot create FACULTY-wide events.");
+                }
+            }
+            case DEGREE -> {
+                if (faculty == null || degree == null) {
+                    throw new CalendarValidationException("DEGREE scope requires a degreeId within a faculty.");
+                }
+                if (role == Role.FACULTY_ADMIN) {
+                    requireSameFaculty(actor, faculty.getId());
+                } else if (role == Role.MAIN_REP || role == Role.SUB_REP) {
+                    requireSameFaculty(actor, faculty.getId());
+                    requireSameDegree(actor, degree.getId());
+                }
+            }
+            case BATCH -> {
+                if (faculty == null || degree == null || batch == null) {
+                    throw new CalendarValidationException("BATCH scope requires a batchId within a degree and faculty.");
+                }
+                if (role == Role.FACULTY_ADMIN) {
+                    requireSameFaculty(actor, faculty.getId());
+                } else if (role == Role.MAIN_REP || role == Role.SUB_REP) {
+                    requireSameFaculty(actor, faculty.getId());
+                    requireSameDegree(actor, degree.getId());
+                    requireSameBatch(actor, batch.getId());
+                }
+            }
+        }
+
+        return new ScopeTargets(faculty, degree, batch);
+    }
+
+    private void requireSameFaculty(User actor, UUID targetFacultyId) {
+        if (actor.getFaculty() == null || !actor.getFaculty().getId().equals(targetFacultyId)) {
+            throw new AccessDeniedException("You cannot create calendar events outside your assigned faculty.");
+        }
+    }
+
+    private void requireSameDegree(User actor, UUID targetDegreeId) {
+        if (actor.getDegree() == null || !actor.getDegree().getId().equals(targetDegreeId)) {
+            throw new AccessDeniedException("You cannot create calendar events outside your assigned degree.");
+        }
+    }
+
+    private void requireSameBatch(User actor, UUID targetBatchId) {
+        if (actor.getBatch() == null || !actor.getBatch().getId().equals(targetBatchId)) {
+            throw new AccessDeniedException("You cannot create calendar events outside your assigned batch.");
+        }
+    }
+
+    private record ScopeTargets(Faculty faculty, Degree degree, Batch batch) {
+    }
+}

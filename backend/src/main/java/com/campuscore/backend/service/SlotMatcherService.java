@@ -1,0 +1,264 @@
+package com.campuscore.backend.service;
+
+import com.campuscore.backend.dto.BusySlotRequestDto;
+import com.campuscore.backend.dto.BusySlotResponseDto;
+import com.campuscore.backend.dto.FreeSlotDto;
+import com.campuscore.backend.dto.SlotMatchRequestDto;
+import com.campuscore.backend.dto.SlotMatchResponseDto;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.CalendarEvent;
+import com.campuscore.backend.entity.User;
+import com.campuscore.backend.entity.UserBusySlot;
+import com.campuscore.backend.exception.CalendarValidationException;
+import com.campuscore.backend.exception.ResourceNotFoundException;
+import com.campuscore.backend.repository.CalendarEventRepository;
+import com.campuscore.backend.repository.UserBusySlotRepository;
+import com.campuscore.backend.repository.UserRepository;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.zone.ZoneRulesException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@Transactional
+public class SlotMatcherService {
+
+    private static final String DEFAULT_ZONE = "Asia/Colombo";
+    private static final long MAX_WINDOW_DAYS = 14L;
+    private static final int MIN_DURATION_MINUTES = 15;
+
+    private final UserBusySlotRepository userBusySlotRepository;
+    private final CalendarEventRepository calendarEventRepository;
+    private final UserRepository userRepository;
+
+    public SlotMatcherService(
+            UserBusySlotRepository userBusySlotRepository,
+            CalendarEventRepository calendarEventRepository,
+            UserRepository userRepository
+    ) {
+        this.userBusySlotRepository = userBusySlotRepository;
+        this.calendarEventRepository = calendarEventRepository;
+        this.userRepository = userRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<BusySlotResponseDto> getMySlots(String actorEmail) {
+        User actor = loadActor(actorEmail);
+        return userBusySlotRepository.findByUser_IdOrderByDayOfWeekAscStartTimeAsc(actor.getId())
+                .stream()
+                .map(BusySlotResponseDto::fromEntity)
+                .toList();
+    }
+
+    public BusySlotResponseDto createMySlot(BusySlotRequestDto request, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        if (!request.getEndTime().isAfter(request.getStartTime())) {
+            throw new CalendarValidationException("Busy slot endTime must be after startTime.");
+        }
+        String zoneId = validateAndNormalizeZone(request.getZoneId());
+
+        UserBusySlot slot = new UserBusySlot();
+        slot.setUser(actor);
+        slot.setDayOfWeek(request.getDayOfWeek());
+        slot.setStartTime(request.getStartTime());
+        slot.setEndTime(request.getEndTime());
+        slot.setZoneId(zoneId);
+        slot.setActive(request.getIsActive() == null || request.getIsActive());
+
+        return BusySlotResponseDto.fromEntity(userBusySlotRepository.save(slot));
+    }
+
+    public void deleteMySlot(UUID slotId, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        UserBusySlot slot = userBusySlotRepository.findByIdAndUser_Id(slotId, actor.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Busy slot not found with ID: " + slotId));
+        userBusySlotRepository.delete(slot);
+    }
+
+    @Transactional(readOnly = true)
+    public SlotMatchResponseDto searchFreeSlots(SlotMatchRequestDto request, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        Batch actorBatch = actor.getBatch();
+        if (actorBatch == null) {
+            throw new AccessDeniedException("You must belong to an assigned batch to use the slot matcher.");
+        }
+
+        if (request.getBatchId() != null && !request.getBatchId().equals(actorBatch.getId())) {
+            throw new AccessDeniedException("Cross-batch slot matching is not permitted.");
+        }
+
+        Instant from = request.getFrom();
+        Instant to = request.getTo();
+        if (from == null || to == null || !to.isAfter(from)) {
+            throw new CalendarValidationException("Search window 'to' must be after 'from'.");
+        }
+
+        Duration windowSpan = Duration.between(from, to);
+        if (windowSpan.compareTo(Duration.ofDays(MAX_WINDOW_DAYS)) > 0) {
+            throw new CalendarValidationException("Search window cannot exceed 14 days.");
+        }
+
+        int minMinutes = request.getMinDurationMinutes() != null ? request.getMinDurationMinutes() : 0;
+        if (minMinutes < MIN_DURATION_MINUTES) {
+            throw new CalendarValidationException("Minimum meeting duration must be at least 15 minutes.");
+        }
+
+        ZoneId targetZone = parseZone(request.getZoneId());
+        UUID batchId = actorBatch.getId();
+        UUID degreeId = actorBatch.getDegree() != null ? actorBatch.getDegree().getId() : null;
+        UUID facultyId = (actorBatch.getDegree() != null && actorBatch.getDegree().getFaculty() != null)
+                ? actorBatch.getDegree().getFaculty().getId()
+                : null;
+
+        long participantCount = userBusySlotRepository.countActiveParticipantsInBatch(batchId);
+        if (participantCount <= 0) {
+            return new SlotMatchResponseDto(
+                    batchId,
+                    from,
+                    to,
+                    targetZone.getId(),
+                    minMinutes,
+                    0L,
+                    "No active batch participants found for slot matching.",
+                    List.of()
+            );
+        }
+
+        List<TimeInterval> busyIntervals = new ArrayList<>();
+
+        // 1. Expand scoped calendar events overlapping [from, to)
+        List<CalendarEvent> events = calendarEventRepository.findEventsAffectingBatchInRange(
+                from, to, facultyId, degreeId, batchId
+        );
+        for (CalendarEvent event : events) {
+            Instant clippedStart = event.getStartTime().isAfter(from) ? event.getStartTime() : from;
+            Instant clippedEnd = event.getEndTime().isBefore(to) ? event.getEndTime() : to;
+            if (clippedEnd.isAfter(clippedStart)) {
+                busyIntervals.add(new TimeInterval(clippedStart, clippedEnd));
+            }
+        }
+
+        // 2. Expand active weekly busy slots across dates covered by [from, to) in targetZone
+        List<UserBusySlot> batchSlots = userBusySlotRepository.findActiveSlotsForBatch(batchId);
+        LocalDate startDate = from.atZone(targetZone).toLocalDate().minusDays(1);
+        LocalDate endDate = to.atZone(targetZone).toLocalDate().plusDays(1);
+
+        for (LocalDate date = startDate; !date.isAfter(endDate); date = date.plusDays(1)) {
+            DayOfWeek currentDow = date.getDayOfWeek();
+            for (UserBusySlot slot : batchSlots) {
+                if (slot.getDayOfWeek() != null && slot.getDayOfWeek() == currentDow.getValue()) {
+                    ZoneId slotZone = parseZone(slot.getZoneId());
+                    Instant slotStart = ZonedDateTime.of(date, slot.getStartTime(), slotZone).toInstant();
+                    Instant slotEnd = ZonedDateTime.of(date, slot.getEndTime(), slotZone).toInstant();
+
+                    Instant clippedStart = slotStart.isAfter(from) ? slotStart : from;
+                    Instant clippedEnd = slotEnd.isBefore(to) ? slotEnd : to;
+                    if (clippedEnd.isAfter(clippedStart)) {
+                        busyIntervals.add(new TimeInterval(clippedStart, clippedEnd));
+                    }
+                }
+            }
+        }
+
+        // 3. Merge overlapping and touching busy intervals
+        List<TimeInterval> mergedBusy = mergeIntervals(busyIntervals);
+
+        // 4. Compute free gaps inside [from, to) and filter by minimum duration
+        List<FreeSlotDto> freeSlots = new ArrayList<>();
+        Duration minDuration = Duration.ofMinutes(minMinutes);
+        Instant cursor = from;
+
+        for (TimeInterval busy : mergedBusy) {
+            if (busy.start().isAfter(cursor)) {
+                addIfSufficient(freeSlots, cursor, busy.start(), minDuration);
+            }
+            if (busy.end().isAfter(cursor)) {
+                cursor = busy.end();
+            }
+        }
+        if (to.isAfter(cursor)) {
+            addIfSufficient(freeSlots, cursor, to, minDuration);
+        }
+
+        String statusNote = freeSlots.isEmpty()
+                ? "No common free slots meeting the minimum duration in this window."
+                : "Aggregated common free windows across active batch participants.";
+
+        return new SlotMatchResponseDto(
+                batchId,
+                from,
+                to,
+                targetZone.getId(),
+                minMinutes,
+                participantCount,
+                statusNote,
+                freeSlots
+        );
+    }
+
+    private void addIfSufficient(List<FreeSlotDto> target, Instant start, Instant end, Duration minDuration) {
+        Duration duration = Duration.between(start, end);
+        if (!duration.minus(minDuration).isNegative()) {
+            target.add(new FreeSlotDto(start, end, duration.toMinutes()));
+        }
+    }
+
+    private List<TimeInterval> mergeIntervals(List<TimeInterval> intervals) {
+        if (intervals.isEmpty()) {
+            return List.of();
+        }
+        List<TimeInterval> sorted = new ArrayList<>(intervals);
+        sorted.sort(Comparator.comparing(TimeInterval::start).thenComparing(TimeInterval::end));
+
+        List<TimeInterval> merged = new ArrayList<>();
+        TimeInterval current = sorted.get(0);
+
+        for (int i = 1; i < sorted.size(); i++) {
+            TimeInterval next = sorted.get(i);
+            // Merge overlapping or directly touching intervals (next.start <= current.end)
+            if (!next.start().isAfter(current.end())) {
+                Instant newEnd = next.end().isAfter(current.end()) ? next.end() : current.end();
+                current = new TimeInterval(current.start(), newEnd);
+            } else {
+                merged.add(current);
+                current = next;
+            }
+        }
+        merged.add(current);
+        return merged;
+    }
+
+    private User loadActor(String email) {
+        return userRepository.findWithOrganizationByEmailIgnoreCase(email)
+                .orElseThrow(() -> new AccessDeniedException("Authenticated account was not found."));
+    }
+
+    private String validateAndNormalizeZone(String rawZone) {
+        return parseZone(rawZone).getId();
+    }
+
+    private ZoneId parseZone(String rawZone) {
+        if (rawZone == null || rawZone.isBlank()) {
+            return ZoneId.of(DEFAULT_ZONE);
+        }
+        try {
+            return ZoneId.of(rawZone.trim());
+        } catch (ZoneRulesException ex) {
+            throw new CalendarValidationException("Invalid timezone identifier: " + rawZone.trim());
+        }
+    }
+
+    private record TimeInterval(Instant start, Instant end) {
+    }
+}

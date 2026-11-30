@@ -2,6 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { AcademicTab } from "@/types/academic";
 import { XMarkIcon } from "@/components/common/Icons";
 
@@ -18,6 +19,8 @@ export default function Sidebar({
   isOpenMobile,
   onCloseMobile,
 }: SidebarProps) {
+  const pathname = usePathname();
+
   const navItems: { id: AcademicTab; label: string }[] = [
     {
       id: "overview",
@@ -46,6 +49,18 @@ export default function Sidebar({
     currentTab === "faculties" ||
     currentTab === "degrees" ||
     currentTab === "batches";
+
+  const isAdminDashboard = pathname === "/admin/academic";
+  const isNoticesActive = pathname?.startsWith("/dashboard/notices");
+  const isCalendarActive = pathname?.startsWith("/dashboard/calendar");
+  const isSlotMatcherActive = pathname?.startsWith("/dashboard/slot-matcher");
+
+  const routeLinkClass = (active: boolean | undefined) =>
+    `block rounded-xl px-3 py-2.5 text-xs sm:text-[13px] font-medium transition-all ${
+      active
+        ? "bg-[#e0f4f4] text-[#005f6a] font-semibold"
+        : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+    }`;
 
   return (
     <>
@@ -92,9 +107,10 @@ export default function Sidebar({
         <nav className="flex-1 px-4 py-4 space-y-1">
           {navItems.map((item) => {
             const isActive =
-              item.id === "faculties"
+              isAdminDashboard &&
+              (item.id === "faculties"
                 ? isFacultiesActive
-                : currentTab === item.id;
+                : currentTab === item.id);
 
             return (
               <button
@@ -120,12 +136,27 @@ export default function Sidebar({
               </button>
             );
           })}
+
           <Link
             href="/dashboard/notices"
             onClick={onCloseMobile}
-            className="block rounded-xl px-3 py-2.5 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800 sm:text-[13px]"
+            className={routeLinkClass(isNoticesActive)}
           >
             Noticeboard
+          </Link>
+          <Link
+            href="/dashboard/calendar"
+            onClick={onCloseMobile}
+            className={routeLinkClass(isCalendarActive)}
+          >
+            Academic Calendar
+          </Link>
+          <Link
+            href="/dashboard/slot-matcher"
+            onClick={onCloseMobile}
+            className={routeLinkClass(isSlotMatcherActive)}
+          >
+            Slot Matcher
           </Link>
         </nav>
 

@@ -1,0 +1,179 @@
+package com.campuscore.backend.service;
+
+import com.campuscore.backend.dto.SlotMatchRequestDto;
+import com.campuscore.backend.dto.SlotMatchResponseDto;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.Degree;
+import com.campuscore.backend.entity.Faculty;
+import com.campuscore.backend.entity.User;
+import com.campuscore.backend.entity.UserBusySlot;
+import com.campuscore.backend.exception.CalendarValidationException;
+import com.campuscore.backend.repository.CalendarEventRepository;
+import com.campuscore.backend.repository.UserBusySlotRepository;
+import com.campuscore.backend.repository.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
+
+import java.time.Instant;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class SlotMatcherServiceTest {
+
+    @Mock
+    private UserBusySlotRepository userBusySlotRepository;
+
+    @Mock
+    private CalendarEventRepository calendarEventRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @InjectMocks
+    private SlotMatcherService slotMatcherService;
+
+    private Faculty faculty;
+    private Degree degree;
+    private Batch batch;
+    private User actor;
+
+    @BeforeEach
+    void setUp() {
+        faculty = new Faculty();
+        faculty.setId(UUID.randomUUID());
+        faculty.setName("Faculty of Information Technology");
+
+        degree = new Degree();
+        degree.setId(UUID.randomUUID());
+        degree.setName("BSc (Hons) IT");
+        degree.setFaculty(faculty);
+
+        batch = new Batch();
+        batch.setId(UUID.randomUUID());
+        batch.setName("Batch 24");
+        batch.setYear("2024");
+        batch.setDegree(degree);
+
+        actor = new User();
+        actor.setId(UUID.randomUUID());
+        actor.setEmail("member24@campuscore.edu");
+        actor.setFaculty(faculty);
+        actor.setDegree(degree);
+        actor.setBatch(batch);
+        actor.setActivated(true);
+    }
+
+    @Test
+    void searchFreeSlots_mergesOverlappingBusyBlocksAndFiltersMinDuration() {
+        // Window: Friday Nov 20, 2026 09:00 to 13:00 Asia/Colombo (03:30 to 07:30 UTC)
+        // ISO dayOfWeek for Friday = 5
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(4L);
+        when(calendarEventRepository.findEventsAffectingBatchInRange(
+                any(Instant.class), any(Instant.class), any(), any(), any()))
+                .thenReturn(List.of());
+
+        UserBusySlot slotA = new UserBusySlot();
+        slotA.setId(UUID.randomUUID());
+        slotA.setUser(actor);
+        slotA.setDayOfWeek((short) 5);
+        slotA.setStartTime(LocalTime.of(9, 30));
+        slotA.setEndTime(LocalTime.of(10, 15));
+        slotA.setZoneId("Asia/Colombo");
+        slotA.setActive(true);
+
+        // Overlapping / touching with slotA (10:15 to 11:00)
+        UserBusySlot slotB = new UserBusySlot();
+        slotB.setId(UUID.randomUUID());
+        slotB.setUser(actor);
+        slotB.setDayOfWeek((short) 5);
+        slotB.setStartTime(LocalTime.of(10, 15));
+        slotB.setEndTime(LocalTime.of(11, 0));
+        slotB.setZoneId("Asia/Colombo");
+        slotB.setActive(true);
+
+        // 10-minute gap between 12:00 and 12:10 -> filtered out when minDurationMinutes = 30
+        UserBusySlot slotC = new UserBusySlot();
+        slotC.setId(UUID.randomUUID());
+        slotC.setUser(actor);
+        slotC.setDayOfWeek((short) 5);
+        slotC.setStartTime(LocalTime.of(12, 10));
+        slotC.setEndTime(LocalTime.of(13, 0));
+        slotC.setZoneId("Asia/Colombo");
+        slotC.setActive(true);
+
+        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId()))
+                .thenReturn(List.of(slotA, slotB, slotC));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T03:30:00Z")); // 09:00 +05:30
+        req.setTo(Instant.parse("2026-11-20T07:30:00Z"));   // 13:00 +05:30
+        req.setMinDurationMinutes(30);
+        req.setZoneId("Asia/Colombo");
+
+        SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+
+        assertEquals(4L, res.participantCount());
+        // Free gaps: 09:00-09:30 (30m) and 11:00-12:10 (70m). 12:00-12:10 (10m) excluded.
+        assertEquals(2, res.freeSlots().size());
+        assertEquals(30L, res.freeSlots().get(0).durationMinutes());
+        assertEquals(70L, res.freeSlots().get(1).durationMinutes());
+    }
+
+    @Test
+    void searchFreeSlots_rejectsWindowExceeding14Days() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-19T00:00:00Z"));
+        req.setTo(Instant.parse("2026-12-03T00:00:01Z")); // 14 days + 1 second
+        req.setMinDurationMinutes(30);
+
+        assertThrows(CalendarValidationException.class,
+                () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));
+    }
+
+    @Test
+    void searchFreeSlots_rejectsDurationUnder15Minutes() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-19T04:00:00Z"));
+        req.setTo(Instant.parse("2026-11-19T06:00:00Z"));
+        req.setMinDurationMinutes(10);
+
+        assertThrows(CalendarValidationException.class,
+                () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));
+    }
+
+    @Test
+    void searchFreeSlots_rejectsCrossBatchQuery() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setBatchId(UUID.randomUUID()); // Different batch
+        req.setFrom(Instant.parse("2026-11-19T04:00:00Z"));
+        req.setTo(Instant.parse("2026-11-19T08:00:00Z"));
+        req.setMinDurationMinutes(30);
+
+        assertThrows(AccessDeniedException.class,
+                () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));
+    }
+}

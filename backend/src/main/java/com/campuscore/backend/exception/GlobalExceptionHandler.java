@@ -155,4 +155,16 @@ public class GlobalExceptionHandler {
         );
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
     }
+
+        @ExceptionHandler(CalendarValidationException.class)
+    public ResponseEntity<ErrorResponseDto> handleCalendarValidation(CalendarValidationException ex) {
+        log.warn("Invalid calendar or slot-matcher request: {}", ex.getMessage());
+        ErrorResponseDto error = new ErrorResponseDto(
+                HttpStatus.BAD_REQUEST.value(),
+                HttpStatus.BAD_REQUEST.getReasonPhrase(),
+                ex.getMessage()
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error);
+    }
+
 }
