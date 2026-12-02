@@ -65,7 +65,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = BackendApplication.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK,
         properties = {"spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.clean-disabled=true",
                 "spring.flyway.validate-on-migrate=true", "spring.flyway.baseline-on-migrate=false",
-                "spring.flyway.target=7", "spring.flyway.create-schemas=false"})
+                "spring.flyway.target=6.5", "spring.flyway.create-schemas=false"})
 @AutoConfigureMockMvc
 @Transactional
 class PollPostgresIntegrationTest {

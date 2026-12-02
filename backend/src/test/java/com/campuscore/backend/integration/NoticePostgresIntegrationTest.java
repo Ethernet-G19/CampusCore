@@ -60,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = BackendApplication.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK,
         properties = {"spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.clean-disabled=true",
                 "spring.flyway.validate-on-migrate=true", "spring.flyway.baseline-on-migrate=false",
-                "spring.flyway.target=7", "spring.flyway.create-schemas=false"})
+                "spring.flyway.target=6.5", "spring.flyway.create-schemas=false"})
 @AutoConfigureMockMvc
 @Transactional
 class NoticePostgresIntegrationTest {
@@ -152,7 +152,7 @@ class NoticePostgresIntegrationTest {
     @Test
     void flywayAppliedV1ThroughV7AndInstalledValidatedAudienceShapeConstraint() {
         assertEquals(SCHEMA, jdbc.queryForObject("SELECT current_schema()", String.class));
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7"), jdbc.queryForList(
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "6.5"), jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));
         assertEquals(1, jdbc.queryForObject("""
