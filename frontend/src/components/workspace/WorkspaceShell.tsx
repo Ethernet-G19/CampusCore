@@ -37,7 +37,7 @@ function NavigationGroup({
   title: string;
   items: Destination[];
   pathname: string;
-  close: () => void;
+  close: (href: string) => void;
 }) {
   return (
     <div className="border-t border-[#E8EEF2] px-4 py-4 first:border-t-0">
@@ -56,7 +56,7 @@ function NavigationGroup({
             : item.href ? 'font-medium text-[#202B3C] hover:bg-slate-50' : 'cursor-default text-slate-500'}`;
           return item.href ? (
             <Link key={item.label} href={item.href} aria-current={active ? 'page' : undefined}
-              onClick={close} className={classes}>
+              onClick={() => close(item.href!)} className={classes}>
               {content}
             </Link>
           ) : (
@@ -77,6 +77,15 @@ export default function WorkspaceShell({ children }: { children: React.ReactNode
   const menuButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const navigationFocusPending = useRef(false);
+
+  function navigate(href: string) {
+    setMobileOpen(false);
+    if (!mobileOpen) return;
+    if (href === pathname) menuButton.current?.focus();
+    else navigationFocusPending.current = true;
+  }
 
   useEffect(() => {
     let active = true;
@@ -86,7 +95,23 @@ export default function WorkspaceShell({ children }: { children: React.ReactNode
     return () => { active = false; };
   }, [identityReload]);
 
-  useEffect(() => { setMobileOpen(false); }, [pathname]);
+  useEffect(() => {
+    setMobileOpen(false);
+    if (!navigationFocusPending.current) return;
+    navigationFocusPending.current = false;
+    const frame = requestAnimationFrame(() => main.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [pathname]);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const resetNavigation = () => {
+      setMobileOpen(false);
+      if (sidebar.current?.contains(document.activeElement)) main.current?.focus({ preventScroll: true });
+    };
+    desktop.addEventListener('change', resetNavigation);
+    return () => desktop.removeEventListener('change', resetNavigation);
+  }, []);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -117,21 +142,21 @@ export default function WorkspaceShell({ children }: { children: React.ReactNode
               <Image src="/shell-icons/grid.svg" alt="" width={22} height={22} />
             </div>
             <div className="min-w-0">
-              <Link href="/dashboard" onClick={() => setMobileOpen(false)} className="text-xl font-bold tracking-tight">Campus<span className="text-[#007E9B]">Core</span></Link>
+              <Link href="/dashboard" onClick={() => navigate('/dashboard')} className="text-xl font-bold tracking-tight">Campus<span className="text-[#007E9B]">Core</span></Link>
               <p className="text-[11px] text-[#728496]">University workspace</p>
             </div>
             <button ref={closeButton} type="button" onClick={() => { setMobileOpen(false); menuButton.current?.focus(); }} aria-label="Close menu" className="ml-auto rounded-lg p-2 text-slate-500 lg:hidden">×</button>
           </div>
-          <NavigationGroup title="Workspace" items={workspace} pathname={pathname} close={() => setMobileOpen(false)} />
-          <NavigationGroup title="Campus Utilities" items={utilities} pathname={pathname} close={() => setMobileOpen(false)} />
+          <NavigationGroup title="Workspace" items={workspace} pathname={pathname} close={navigate} />
+          <NavigationGroup title="Campus Utilities" items={utilities} pathname={pathname} close={navigate} />
           <div className="border-t border-[#E8EEF2] px-4 py-4">
             <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#728496]">Admin Hub</p>
             {canAccessAcademicAdmin(identity?.role) ? (
-              <Link href="/admin/academic" onClick={() => setMobileOpen(false)} className="flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-[13px] font-medium text-[#202B3C] hover:bg-slate-50">
+              <Link href="/admin/academic" onClick={() => navigate('/admin/academic')} className="flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-[13px] font-medium text-[#202B3C] hover:bg-slate-50">
                 <Image src="/shell-icons/shield.svg" width={20} height={20} alt="" />Academic administration
               </Link>
-            ) : <div className="flex gap-3 rounded-xl bg-[#F3F6FA] p-4 text-xs text-[#728496]">
-              <Image src="/shell-icons/shield.svg" width={20} height={20} alt="" />
+            ) : <div className="flex items-start gap-3 rounded-xl bg-[#F3F6FA] p-4 text-xs text-[#728496]">
+              <Image src="/shell-icons/shield.svg" width={20} height={20} alt="" className="shrink-0" />
               <span><span className="block font-semibold">Role-based access</span><span className="mt-1 block text-[11px]">Admin tools appear when authorized.</span></span>
             </div>}
           </div>
@@ -159,7 +184,7 @@ export default function WorkspaceShell({ children }: { children: React.ReactNode
                 : <span role="status" className="text-xs text-slate-500">Loading profile…</span>}
             </div>
           </header>
-          <main id="workspace-main" tabIndex={-1} className="min-w-0 px-4 py-7 sm:px-8 sm:py-9 lg:px-10">
+          <main ref={main} id="workspace-main" tabIndex={-1} className="min-w-0 px-4 py-7 sm:px-8 sm:py-9 lg:px-10">
             {children}
           </main>
         </div>
