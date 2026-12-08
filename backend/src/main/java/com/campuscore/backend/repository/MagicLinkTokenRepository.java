@@ -2,12 +2,15 @@ package com.campuscore.backend.repository;
 
 import com.campuscore.backend.entity.MagicLinkToken;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,6 +22,23 @@ public interface MagicLinkTokenRepository extends JpaRepository<MagicLinkToken, 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM MagicLinkToken t WHERE t.tokenHash = :tokenHash")
     Optional<MagicLinkToken> findForRedemptionByTokenHash(@Param("tokenHash") String tokenHash);
+
+    boolean existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(String email, Instant now);
+
+    @EntityGraph(attributePaths = {"faculty", "batch", "batch.degree", "batch.degree.faculty"})
+    List<MagicLinkToken> findByIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(Instant now);
+
+    @EntityGraph(attributePaths = {"faculty", "batch", "batch.degree", "batch.degree.faculty"})
+    List<MagicLinkToken> findByFaculty_IdAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+            UUID facultyId, Instant now);
+
+    @EntityGraph(attributePaths = {"faculty", "batch", "batch.degree", "batch.degree.faculty"})
+    List<MagicLinkToken> findByBatch_Degree_IdAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+            UUID degreeId, Instant now);
+
+    @EntityGraph(attributePaths = {"faculty", "batch", "batch.degree", "batch.degree.faculty"})
+    List<MagicLinkToken> findByBatch_IdAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+            UUID batchId, Instant now);
 
     default Optional<MagicLinkToken> findByToken(String rawToken) {
         return findByTokenHash(com.campuscore.backend.util.SecurityUtils.hashToken(rawToken));

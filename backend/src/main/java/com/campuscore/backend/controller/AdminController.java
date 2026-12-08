@@ -1,23 +1,37 @@
 package com.campuscore.backend.controller;
 
+import com.campuscore.backend.dto.ActivationStatus;
 import com.campuscore.backend.dto.AppointRepRequest;
+import com.campuscore.backend.dto.BulkInviteStudentsRequest;
+import com.campuscore.backend.dto.BulkInviteStudentsResponse;
+import com.campuscore.backend.dto.RosterMemberDto;
+import com.campuscore.backend.dto.SubRepStatusResponseDto;
+import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.service.MagicLinkService;
+import com.campuscore.backend.service.RosterAndRepService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Map;
 import java.security.Principal;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/admin")
 public class AdminController {
 
     private final MagicLinkService magicLinkService;
+    private final RosterAndRepService rosterAndRepService;
 
-    public AdminController(MagicLinkService magicLinkService) {
+    @Autowired
+    public AdminController(MagicLinkService magicLinkService,
+                           RosterAndRepService rosterAndRepService) {
         this.magicLinkService = magicLinkService;
+        this.rosterAndRepService = rosterAndRepService;
     }
 
     @PostMapping("/appoint-rep")
@@ -45,6 +59,43 @@ public class AdminController {
             Principal actor) {
         magicLinkService.generateAndSendStudentInvitation(request, actor.getName());
         return invitationSent(request);
+    }
+
+    @PostMapping("/invite-students/bulk")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
+    public ResponseEntity<BulkInviteStudentsResponse> bulkInviteStudents(
+            @Valid @RequestBody BulkInviteStudentsRequest request,
+            Principal actor) {
+        return ResponseEntity.ok(magicLinkService.bulkInviteStudents(request, actor.getName()));
+    }
+
+    @GetMapping("/roster")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
+    public ResponseEntity<List<RosterMemberDto>> getRoster(
+            @RequestParam(required = false) UUID facultyId,
+            @RequestParam(required = false) UUID degreeId,
+            @RequestParam(required = false) UUID batchId,
+            @RequestParam(required = false) ActivationStatus status,
+            @RequestParam(required = false) Role role,
+            Principal actor) {
+        return ResponseEntity.ok(rosterAndRepService.getRoster(
+                facultyId, degreeId, batchId, status, role, actor.getName()));
+    }
+
+    @PostMapping("/users/{userId}/promote-sub-rep")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
+    public ResponseEntity<SubRepStatusResponseDto> promoteToSubRep(
+            @PathVariable UUID userId,
+            Principal actor) {
+        return ResponseEntity.ok(rosterAndRepService.promoteToSubRep(userId, actor.getName()));
+    }
+
+    @PostMapping("/users/{userId}/demote-sub-rep")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
+    public ResponseEntity<SubRepStatusResponseDto> demoteFromSubRep(
+            @PathVariable UUID userId,
+            Principal actor) {
+        return ResponseEntity.ok(rosterAndRepService.demoteFromSubRep(userId, actor.getName()));
     }
 
     private ResponseEntity<Map<String, String>> invitationSent(AppointRepRequest request) {

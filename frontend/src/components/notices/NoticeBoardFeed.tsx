@@ -69,6 +69,9 @@ export default function NoticeBoardFeed() {
         <nav aria-label="Workspace" className="mt-9 space-y-2 border-t border-slate-100 pt-6 text-sm">
           <Link href="/dashboard" className="block rounded-xl px-4 py-3 text-[#3E6289] hover:bg-slate-50">Dashboard</Link>
           <Link href="/dashboard/notices" aria-current="page" className="block rounded-xl border-l-4 border-[#16B6C9] bg-cyan-50 px-4 py-3 font-semibold text-cyan-900">Noticeboard</Link>
+          {(context?.role === 'SYSTEM_ADMIN' || context?.role === 'FACULTY_ADMIN' || context?.role === 'MAIN_REP') && (
+            <Link href="/dashboard/onboarding" className="block rounded-xl px-4 py-3 text-[#3E6289] hover:bg-slate-50">Onboarding &amp; Reps</Link>
+          )}
           {context?.role === 'SYSTEM_ADMIN' && <Link href="/admin/academic" className="block rounded-xl px-4 py-3 text-[#3E6289] hover:bg-slate-50">Academic management</Link>}
         </nav>
         <div className="mt-auto rounded-2xl bg-slate-50 p-4 text-xs leading-6 text-slate-500">Your campus, connected.<br />Updates for your community.</div>

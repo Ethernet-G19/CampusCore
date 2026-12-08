@@ -2,11 +2,17 @@ package com.campuscore.backend.service;
 
 import com.campuscore.backend.config.MagicLinkProperties;
 import com.campuscore.backend.dto.AppointRepRequest;
+import com.campuscore.backend.dto.BulkInviteItemStatus;
+import com.campuscore.backend.dto.BulkInviteResultItemDto;
+import com.campuscore.backend.dto.BulkInviteStudentsRequest;
+import com.campuscore.backend.dto.BulkInviteStudentsResponse;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.MagicLinkToken;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.Role;
+import com.campuscore.backend.exception.InvalidOperationException;
+import com.campuscore.backend.exception.RateLimitExceededException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.FacultyRepository;
@@ -15,22 +21,33 @@ import com.campuscore.backend.repository.UserRepository;
 import com.campuscore.backend.util.SecurityUtils;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.MailException;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class MagicLinkService {
 
     private static final long MAGIC_LINK_EXPIRY_HOURS = 48L;
+    private static final int MAX_EMAIL_LENGTH = 255;
+    private static final Pattern UNIVERSITY_EMAIL_PATTERN = Pattern.compile(
+            "^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+    );
 
     @Value("${spring.mail.username:no-reply@campuscore.com}")
     private String fromAddress = "no-reply@campuscore.com";
@@ -41,6 +58,7 @@ public class MagicLinkService {
     private final UserRepository userRepository;
     private final JavaMailSender mailSender;
     private final MagicLinkProperties magicLinkProperties;
+    private final InvitationRateLimiter rateLimiter;
 
     public MagicLinkService(MagicLinkTokenRepository magicLinkTokenRepository,
                             FacultyRepository facultyRepository,
@@ -48,12 +66,25 @@ public class MagicLinkService {
                             UserRepository userRepository,
                             JavaMailSender mailSender,
                             MagicLinkProperties magicLinkProperties) {
+        this(magicLinkTokenRepository, facultyRepository, batchRepository, userRepository,
+                mailSender, magicLinkProperties, new InvitationRateLimiter(magicLinkProperties));
+    }
+
+    @Autowired
+    public MagicLinkService(MagicLinkTokenRepository magicLinkTokenRepository,
+                            FacultyRepository facultyRepository,
+                            BatchRepository batchRepository,
+                            UserRepository userRepository,
+                            JavaMailSender mailSender,
+                            MagicLinkProperties magicLinkProperties,
+                            InvitationRateLimiter rateLimiter) {
         this.magicLinkTokenRepository = magicLinkTokenRepository;
         this.facultyRepository = facultyRepository;
         this.batchRepository = batchRepository;
         this.userRepository = userRepository;
         this.mailSender = mailSender;
         this.magicLinkProperties = magicLinkProperties;
+        this.rateLimiter = rateLimiter != null ? rateLimiter : new InvitationRateLimiter(magicLinkProperties);
     }
 
     @Transactional
@@ -122,6 +153,179 @@ public class MagicLinkService {
         createAndSend(request.getEmail(), Role.STUDENT, faculty, batch);
     }
 
+    public BulkInviteStudentsResponse bulkInviteStudents(BulkInviteStudentsRequest request, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        requireBulkStudentInviter(actor);
+
+        Faculty faculty = findFaculty(request.getFacultyId());
+        Batch batch = findBatchWithOrganization(request.getBatchId());
+        requireBatchBelongsToFaculty(batch, faculty);
+        validateBulkActorScope(actor, faculty, batch);
+
+        List<String> rawEmails = request.getEmails();
+        int maxBatchSize = resolveMaxBulkBatchSize();
+        if (rawEmails == null || rawEmails.isEmpty()) {
+            throw new InvalidOperationException("At least one student email is required.");
+        }
+        if (rawEmails.size() > maxBatchSize) {
+            throw new InvalidOperationException("Bulk invitations cannot exceed " + maxBatchSize + " emails per request.");
+        }
+
+        if (rateLimiter.remainingQuota(actor.getEmail()) <= 0) {
+            throw new RateLimitExceededException("Invitation rate limit exceeded. Please wait before sending more invitations.");
+        }
+
+        List<BulkInviteResultItemDto> results = new ArrayList<>(rawEmails.size());
+        Set<String> seenInRequest = new HashSet<>();
+        int sentCount = 0;
+        int skippedCount = 0;
+        int failedCount = 0;
+        Instant now = Instant.now();
+
+        for (int index = 0; index < rawEmails.size(); index++) {
+            int rowNumber = index + 1;
+            String rawEmail = rawEmails.get(index);
+            String normalizedEmail = rawEmail != null ? rawEmail.trim().toLowerCase(Locale.ROOT) : "";
+
+            if (!isValidUniversityEmail(normalizedEmail)) {
+                failedCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.FAILED_INVALID_EMAIL,
+                        "Invalid or non-university email address."
+                ));
+                continue;
+            }
+
+            if (!seenInRequest.add(normalizedEmail)) {
+                skippedCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.SKIPPED_DUPLICATE_IN_REQUEST,
+                        "Duplicate email in the same bulk request."
+                ));
+                continue;
+            }
+
+            if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+                skippedCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.SKIPPED_ALREADY_REGISTERED,
+                        "An account is already registered for this email."
+                ));
+                continue;
+            }
+
+            if (magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(normalizedEmail, now)) {
+                skippedCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.SKIPPED_PENDING_INVITATION,
+                        "An active pending invitation already exists for this email."
+                ));
+                continue;
+            }
+
+            if (!rateLimiter.tryConsume(actor.getEmail())) {
+                failedCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.FAILED_RATE_LIMITED,
+                        "Rate limit reached during bulk dispatch; retry remaining emails later."
+                ));
+                continue;
+            }
+
+            MagicLinkToken persistedToken = null;
+            try {
+                persistedToken = createToken(normalizedEmail, Role.STUDENT, faculty, batch);
+                sendOnboardingEmail(normalizedEmail, persistedToken.getRawToken(), Role.STUDENT);
+                sentCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.SENT,
+                        "Onboarding invitation sent."
+                ));
+            } catch (MailException | IllegalStateException ex) {
+                if (persistedToken != null) {
+                    magicLinkTokenRepository.delete(persistedToken);
+                }
+                failedCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.FAILED_DELIVERY,
+                        "Failed to deliver onboarding email."
+                ));
+            }
+        }
+
+        return new BulkInviteStudentsResponse(
+                faculty.getId(),
+                batch.getId(),
+                rawEmails.size(),
+                sentCount,
+                skippedCount,
+                failedCount,
+                List.copyOf(results)
+        );
+    }
+
+    private void requireBulkStudentInviter(User actor) {
+        Role role = actor.getRole();
+        if (role != Role.SYSTEM_ADMIN && role != Role.FACULTY_ADMIN && role != Role.MAIN_REP) {
+            throw new AccessDeniedException("Your role cannot bulk-invite students.");
+        }
+    }
+
+    private void validateBulkActorScope(User actor, Faculty faculty, Batch batch) {
+        if (actor.getRole() == Role.SYSTEM_ADMIN) {
+            return;
+        }
+        requireFacultyMembership(actor, faculty);
+        if (actor.getRole() == Role.MAIN_REP
+                && (actor.getBatch() == null || !actor.getBatch().getId().equals(batch.getId()))) {
+            throw new AccessDeniedException("Main Reps can bulk-invite students only in their assigned batch.");
+        }
+    }
+
+    private boolean isValidUniversityEmail(String normalizedEmail) {
+        if (normalizedEmail == null || normalizedEmail.isEmpty() || normalizedEmail.length() > MAX_EMAIL_LENGTH) {
+            return false;
+        }
+        if (!UNIVERSITY_EMAIL_PATTERN.matcher(normalizedEmail).matches()) {
+            return false;
+        }
+        int atIndex = normalizedEmail.lastIndexOf('@');
+        String domain = normalizedEmail.substring(atIndex + 1);
+        List<String> configured = magicLinkProperties != null ? magicLinkProperties.getAllowedEmailDomains() : null;
+        List<String> allowedDomains = (configured == null || configured.isEmpty())
+                ? MagicLinkProperties.DEFAULT_ALLOWED_EMAIL_DOMAINS
+                : configured;
+        for (String allowed : allowedDomains) {
+            if (allowed == null || allowed.isBlank()) {
+                continue;
+            }
+            String normalizedAllowed = allowed.trim().toLowerCase(Locale.ROOT);
+            if (domain.equals(normalizedAllowed) || domain.endsWith("." + normalizedAllowed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int resolveMaxBulkBatchSize() {
+        int configured = magicLinkProperties != null ? magicLinkProperties.getMaxBulkBatchSize() : 100;
+        return configured > 0 ? configured : 100;
+    }
+
     private User loadActor(String email) {
         return userRepository.findWithOrganizationByEmailIgnoreCase(email)
                 .orElseThrow(() -> new AccessDeniedException("Authenticated account was not found."));
@@ -140,6 +344,15 @@ public class MagicLinkService {
                 .orElseThrow(() -> new ResourceNotFoundException("Batch not found with ID: " + batchId));
     }
 
+    private Batch findBatchWithOrganization(UUID batchId) {
+        if (batchId == null) {
+            throw new AccessDeniedException("A valid batch is required for this invitation.");
+        }
+        return batchRepository.findWithOrganizationById(batchId)
+                .or(() -> batchRepository.findById(batchId))
+                .orElseThrow(() -> new ResourceNotFoundException("Batch not found with ID: " + batchId));
+    }
+
     private void requireBatchBelongsToFaculty(Batch batch, Faculty faculty) {
         if (batch.getDegree() == null || batch.getDegree().getFaculty() == null
                 || !faculty.getId().equals(batch.getDegree().getFaculty().getId())) {
@@ -154,6 +367,11 @@ public class MagicLinkService {
     }
 
     private void createAndSend(String email, Role role, Faculty faculty, Batch batch) {
+        MagicLinkToken token = createToken(email, role, faculty, batch);
+        sendOnboardingEmail(token.getEmail(), token.getRawToken(), role);
+    }
+
+    private MagicLinkToken createToken(String email, Role role, Faculty faculty, Batch batch) {
         String rawToken = UUID.randomUUID().toString();
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
 
@@ -166,9 +384,14 @@ public class MagicLinkService {
         token.setBatch(batch);
         token.setExpiresAt(Instant.now().plus(MAGIC_LINK_EXPIRY_HOURS, ChronoUnit.HOURS));
         token.setUsed(false);
-        magicLinkTokenRepository.save(token);
-
-        sendOnboardingEmail(normalizedEmail, rawToken, role);
+        MagicLinkToken saved = magicLinkTokenRepository.save(token);
+        if (saved != null) {
+            if (saved.getRawToken() == null) {
+                saved.setRawToken(rawToken);
+            }
+            return saved;
+        }
+        return token;
     }
 
     private void sendOnboardingEmail(String toEmail, String token, Role role) {

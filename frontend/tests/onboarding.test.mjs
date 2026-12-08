@@ -1,0 +1,342 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { SignJWT } from 'jose';
+
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+const { NextRequest } = require('next/server');
+const signingKey = randomBytes(64);
+const originalFetch = globalThis.fetch;
+const originalSecret = process.env.JWT_SECRET;
+const originalBackend = process.env.BACKEND_URL;
+process.env.JWT_SECRET = signingKey.toString('base64');
+process.env.BACKEND_URL = 'http://onboarding-backend.test:8080';
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  process.env.JWT_SECRET = signingKey.toString('base64');
+});
+process.on('exit', () => {
+  if (originalSecret === undefined) delete process.env.JWT_SECRET;
+  else process.env.JWT_SECRET = originalSecret;
+  if (originalBackend === undefined) delete process.env.BACKEND_URL;
+  else process.env.BACKEND_URL = originalBackend;
+});
+
+function modules() {
+  const cache = new Map();
+  function load(relativePath) {
+    const filename = path.resolve(relativePath);
+    if (cache.has(filename)) return cache.get(filename).exports;
+    const module = { exports: {} };
+    cache.set(filename, module);
+    const code = ts.transpileModule(readFileSync(filename, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    }).outputText;
+    new Function('require', 'module', 'exports', code)(
+      (name) => {
+        if (name.startsWith('@/')) return load(path.resolve('src', name.slice(2)) + '.ts');
+        if (name.startsWith('.')) return load(path.resolve(path.dirname(filename), name) + '.ts');
+        return require(name);
+      },
+      module,
+      module.exports
+    );
+    return module.exports;
+  }
+  return load;
+}
+
+async function credential(role = 'MAIN_REP', expiration = '5m', key = signingKey) {
+  return new SignJWT({ role: `ROLE_${role}` })
+    .setProtectedHeader({ alg: 'HS512' })
+    .setSubject(`${randomUUID()}@uom.lk`)
+    .setExpirationTime(expiration)
+    .sign(key);
+}
+
+const facultyA = { id: randomUUID(), name: 'Engineering' };
+const facultyB = { id: randomUUID(), name: 'Science' };
+const degreeA = { id: randomUUID(), name: 'CSE', facultyId: facultyA.id, facultyName: 'Engineering' };
+const degreeB = { id: randomUUID(), name: 'Physics', facultyId: facultyB.id, facultyName: 'Science' };
+const batchA = { id: randomUUID(), name: 'Batch 24', year: '2024', degreeId: degreeA.id, degreeName: 'CSE' };
+const batchA2 = { id: randomUUID(), name: 'Batch 25', year: '2025', degreeId: degreeA.id, degreeName: 'CSE' };
+const batchB = { id: randomUUID(), name: 'Batch 24', year: '2024', degreeId: degreeB.id, degreeName: 'Physics' };
+const userId = randomUUID();
+
+test('parseBulkEmailText splits CSV/newlines, trims, lowercases, and flags invalid & duplicates', () => {
+  const { parseBulkEmailText } = modules()('src/lib/onboarding-contract.ts');
+  const parsed = parseBulkEmailText('email\n Alice@UOM.LK, bad-email; alice@uom.lk\nbob@cse.uom.lk');
+  assert.equal(parsed.length, 4);
+  assert.deepEqual(
+    parsed.map((entry) => [entry.normalized, entry.validSyntax, entry.duplicateInInput]),
+    [
+      ['alice@uom.lk', true, false],
+      ['bad-email', false, false],
+      ['alice@uom.lk', true, true],
+      ['bob@cse.uom.lk', true, false],
+    ]
+  );
+});
+
+test('onboarding context scopes faculties/degrees for MAIN_REP and denies management for STUDENT/SUB_REP', async () => {
+  const load = modules();
+  const route = load('src/app/api/admin/onboarding/context/route.ts');
+
+  const studentToken = await credential('STUDENT');
+  globalThis.fetch = async (url) => {
+    assert.equal(url, 'http://onboarding-backend.test:8080/api/v1/session');
+    return Response.json({
+      displayName: 'Student User',
+      role: 'STUDENT',
+      facultyId: facultyA.id,
+      facultyName: 'Engineering',
+      batchId: null,
+      password: 'must-not-propagate',
+    });
+  };
+  const studentRes = await route.GET(
+    new NextRequest('https://campus.test/api/admin/onboarding/context', {
+      headers: { Cookie: `campuscore_token=${studentToken}` },
+    })
+  );
+  assert.equal(studentRes.status, 200);
+  const studentJson = await studentRes.json();
+  assert.equal(studentJson.canManageOnboarding, false);
+  assert.deepEqual(studentJson.faculties, []);
+
+  const repToken = await credential('MAIN_REP');
+  globalThis.fetch = async (url) => {
+    if (url.endsWith('/api/v1/session')) {
+      return Response.json({
+        displayName: 'Main Rep',
+        role: 'MAIN_REP',
+        facultyId: facultyA.id,
+        facultyName: 'Engineering',
+        batchId: batchA.id,
+      });
+    }
+    if (url.endsWith('/api/v1/faculties')) return Response.json([facultyA, facultyB]);
+    if (url.includes('/api/v1/degrees')) return Response.json([degreeA, degreeB]);
+    if (url.endsWith('/api/v1/batches')) return Response.json([batchA, batchA2, batchB]);
+    return Response.json({}, { status: 404 });
+  };
+  const repRes = await route.GET(
+    new NextRequest('https://campus.test/api/admin/onboarding/context', {
+      headers: { Cookie: `campuscore_token=${repToken}` },
+    })
+  );
+  assert.equal(repRes.status, 200);
+  const repJson = await repRes.json();
+  assert.equal(repJson.canManageOnboarding, true);
+  assert.deepEqual(repJson.faculties, [facultyA]);
+  assert.deepEqual(repJson.degrees, [degreeA]);
+  assert.deepEqual(repJson.batches, [batchA]);
+
+  globalThis.fetch = async (url) =>
+    url.endsWith('/api/v1/session')
+      ? Response.json({
+          displayName: 'Unassigned Main Rep',
+          role: 'MAIN_REP',
+          facultyId: facultyA.id,
+          facultyName: 'Engineering',
+          batchId: null,
+        })
+      : assert.fail('Missing batch scope must not load management options');
+  const unassignedRes = await route.GET(
+    new NextRequest('https://campus.test/api/admin/onboarding/context', {
+      headers: { Cookie: `campuscore_token=${repToken}` },
+    })
+  );
+  const unassignedJson = await unassignedRes.json();
+  assert.equal(unassignedJson.canManageOnboarding, false);
+  assert.deepEqual(unassignedJson.batches, []);
+});
+
+test('bulk invite proxy enforces same-origin, role RBAC, strict schema, and forwards partial results & 429', async () => {
+  const route = modules()('src/app/api/admin/onboarding/bulk-invite/route.ts');
+  const makeReq = (token, body, headers = {}) =>
+    new NextRequest('https://campus.test/api/admin/onboarding/bulk-invite', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://campus.test',
+        'Content-Type': 'application/json',
+        ...(token ? { Cookie: `campuscore_token=${token}` } : {}),
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  globalThis.fetch = async () => assert.fail('Invalid request must not contact backend');
+  const validPayload = { facultyId: facultyA.id, batchId: batchA.id, emails: ['a@uom.lk'] };
+
+  assert.equal((await route.POST(makeReq(null, validPayload))).status, 401);
+  assert.equal((await route.POST(makeReq(await credential('STUDENT'), validPayload))).status, 403);
+  assert.equal((await route.POST(makeReq(await credential('SUB_REP'), validPayload))).status, 403);
+  assert.equal(
+    (await route.POST(makeReq(await credential('MAIN_REP'), validPayload, { Origin: 'https://evil.test' }))).status,
+    403
+  );
+  assert.equal(
+    (await route.POST(makeReq(await credential('MAIN_REP'), { ...validPayload, role: 'SYSTEM_ADMIN' }))).status,
+    400
+  );
+
+  const repToken = await credential('MAIN_REP');
+  globalThis.fetch = async () =>
+    Response.json({ message: 'Rate limit exceeded' }, { status: 429 });
+  assert.equal((await route.POST(makeReq(repToken, validPayload))).status, 429);
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'http://onboarding-backend.test:8080/api/v1/admin/invite-students/bulk');
+    assert.equal(options.headers.Authorization, `Bearer ${repToken}`);
+    return Response.json({
+      facultyId: facultyA.id,
+      batchId: batchA.id,
+      totalRequested: 2,
+      sentCount: 1,
+      skippedCount: 0,
+      failedCount: 1,
+      extraSecret: 'stripped',
+      results: [
+        { row: 1, email: 'a@uom.lk', status: 'SENT', message: 'Sent' },
+        { row: 2, email: 'bad', status: 'FAILED_INVALID_EMAIL', message: 'Invalid' },
+      ],
+    });
+  };
+  const okRes = await route.POST(makeReq(repToken, { ...validPayload, emails: ['a@uom.lk', 'bad'] }));
+  assert.equal(okRes.status, 200);
+  const okBody = await okRes.json();
+  assert.equal(okBody.sentCount, 1);
+  assert.equal(okBody.extraSecret, undefined);
+});
+
+test('roster proxy validates query filters, blocks unauthorized roles, and strips extra fields', async () => {
+  const route = modules()('src/app/api/admin/roster/route.ts');
+  const makeReq = (token, query = '') =>
+    new NextRequest(`https://campus.test/api/admin/roster${query}`, {
+      headers: token ? { Cookie: `campuscore_token=${token}` } : {},
+    });
+
+  globalThis.fetch = async () => assert.fail('Unauthorized roster call must not reach backend');
+  assert.equal((await route.GET(makeReq(null))).status, 401);
+  assert.equal((await route.GET(makeReq(await credential('SUB_REP')))).status, 403);
+  assert.equal((await route.GET(makeReq(await credential('MAIN_REP'), '?batchId=not-uuid'))).status, 400);
+  assert.equal((await route.GET(makeReq(await credential('MAIN_REP'), '?unknown=1'))).status, 400);
+
+  const repToken = await credential('MAIN_REP');
+  globalThis.fetch = async (url, options) => {
+    assert.equal(
+      url,
+      `http://onboarding-backend.test:8080/api/v1/admin/roster?batchId=${batchA.id}&status=PENDING`
+    );
+    assert.equal(options.headers.Authorization, `Bearer ${repToken}`);
+    return Response.json([
+      {
+        userId: null,
+        email: 'pending@uom.lk',
+        firstName: null,
+        lastName: null,
+        role: 'STUDENT',
+        activationStatus: 'PENDING',
+        facultyId: facultyA.id,
+        facultyName: 'Engineering',
+        degreeId: degreeA.id,
+        degreeName: 'CSE',
+        batchId: batchA.id,
+        batchName: 'Batch 24',
+        batchYear: '2024',
+        invitedAt: '2026-11-28T10:00:00Z',
+        invitationExpiresAt: '2026-11-30T10:00:00Z',
+        tokenHash: 'must-never-leak',
+      },
+    ]);
+  };
+  const res = await route.GET(makeReq(repToken, `?batchId=${batchA.id}&status=PENDING`));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.length, 1);
+  assert.equal(body[0].activationStatus, 'PENDING');
+  assert.equal(body[0].tokenHash, undefined);
+});
+
+test('sub-rep promotion/demotion proxy validates UUID, action, origin, and role RBAC', async () => {
+  const route = modules()('src/app/api/admin/reps/[userId]/[action]/route.ts');
+  const call = (token, id = userId, action = 'promote', origin = 'https://campus.test') =>
+    route.POST(
+      new NextRequest(`https://campus.test/api/admin/reps/${id}/${action}`, {
+        method: 'POST',
+        headers: {
+          Origin: origin,
+          ...(token ? { Cookie: `campuscore_token=${token}` } : {}),
+        },
+      }),
+      { params: { userId: id, action } }
+    );
+
+  globalThis.fetch = async () => assert.fail('Invalid rep call must not reach backend');
+  const repToken = await credential('MAIN_REP');
+  assert.equal((await call(repToken, 'bad-id', 'promote')).status, 404);
+  assert.equal((await call(repToken, userId, 'make-admin')).status, 404);
+  assert.equal((await call(repToken, userId, 'promote', 'https://attacker.test')).status, 403);
+  assert.equal((await call(await credential('STUDENT'), userId, 'promote')).status, 403);
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, `http://onboarding-backend.test:8080/api/v1/admin/users/${userId}/promote-sub-rep`);
+    assert.equal(options.headers.Authorization, `Bearer ${repToken}`);
+    return Response.json({
+      userId,
+      email: 'student@uom.lk',
+      firstName: 'A',
+      lastName: 'B',
+      role: 'SUB_REP',
+      facultyId: facultyA.id,
+      facultyName: 'Engineering',
+      degreeId: degreeA.id,
+      degreeName: 'CSE',
+      batchId: batchA.id,
+      batchName: 'Batch 24',
+    });
+  };
+  const res = await call(repToken, userId, 'promote');
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).role, 'SUB_REP');
+});
+
+test('onboardingService uses same-origin cookies, refreshes once on 401, and never retries 403', async () => {
+  const service = modules()('src/services/onboardingService.ts');
+  let refreshed = false;
+  let rosterCalls = 0;
+
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(new Headers(options.headers).get('Authorization'), null);
+    if (url === '/api/auth/refresh') {
+      refreshed = true;
+      return Response.json({ success: true });
+    }
+    rosterCalls++;
+    if (!refreshed) return Response.json({}, { status: 401 });
+    return Response.json([]);
+  };
+
+  const list = await service.getRoster();
+  assert.deepEqual(list, []);
+  assert.equal(refreshed, true);
+  assert.equal(rosterCalls, 2);
+
+  let refreshCount = 0;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/auth/refresh') {
+      refreshCount++;
+      return Response.json({ success: true });
+    }
+    return Response.json({ error: 'Forbidden', message: 'Cross-batch denied' }, { status: 403 });
+  };
+  await assert.rejects(service.promoteToSubRep(userId), { status: 403 });
+  assert.equal(refreshCount, 0);
+});
