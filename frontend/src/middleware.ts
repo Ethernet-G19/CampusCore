@@ -3,14 +3,6 @@ import type { NextRequest } from 'next/server';
 import { AUTH_COOKIE_NAME, verifyToken } from '@/lib/auth';
 
 export async function middleware(request: NextRequest) {
-  // TEMPORARY LOCAL DEV BYPASS: remove before committing
-  if (
-    request.nextUrl.pathname === '/dashboard/calendar' ||
-    request.nextUrl.pathname === '/dashboard/slot-matcher'
-  ) {
-    return NextResponse.next();
-  }
-
   const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;
   const payload = token ? await verifyToken(token) : null;
   if (!payload) {
