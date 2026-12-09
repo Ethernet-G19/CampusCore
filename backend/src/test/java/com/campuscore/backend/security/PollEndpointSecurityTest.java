@@ -135,6 +135,7 @@ class PollEndpointSecurityTest {
         when(users.findWithOrganizationByEmailIgnoreCase(anyString()))
                 .thenAnswer(call -> Optional.ofNullable(accounts.get(call.getArgument(0))));
         when(polls.findById(poll.getId())).thenReturn(Optional.of(poll));
+        when(polls.findByIdForUpdate(poll.getId())).thenReturn(Optional.of(poll));
         when(polls.save(any(Poll.class))).thenAnswer(call -> call.getArgument(0));
         when(pollOptions.findById(yes.getId())).thenReturn(Optional.of(yes));
         when(pollOptions.findById(no.getId())).thenReturn(Optional.of(no));

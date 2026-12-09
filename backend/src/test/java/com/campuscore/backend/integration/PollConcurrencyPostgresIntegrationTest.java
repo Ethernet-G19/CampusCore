@@ -41,10 +41,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
@@ -218,7 +220,40 @@ class PollConcurrencyPostgresIntegrationTest {
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM poll_options o JOIN polls p ON p.id = o.poll_id "
                 + "JOIN notices n ON n.id = p.notice_id WHERE n.title = ?", Integer.class, goodTitle));
     }
+    @Test
+    void closeTotalAlwaysEqualsVotesInDatabaseWhenVotesRaceWithClose() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            Published poll = publishPoll("Race close " + UUID.randomUUID(), List.of("Yes", "No"));
+            List<User> students = new ArrayList<>();
+            for (int i = 0; i < THREADS; i++) students.add(account(Role.STUDENT));
 
+            AtomicInteger closeTotal = new AtomicInteger(-1);
+            List<Callable<Integer>> tasks = new ArrayList<>();
+            tasks.add(() -> {
+                var response = mvc.perform(patch("/api/v1/polls/" + poll.pollId() + "/close")
+                                .header("Authorization", bearer(rep)))
+                        .andReturn().getResponse();
+                if (response.getStatus() == 200) {
+                    closeTotal.set(json.readTree(response.getContentAsString()).get("totalVotes").asInt());
+                }
+                return response.getStatus();
+            });
+            for (int i = 0; i < THREADS; i++) {
+                User s = students.get(i);
+                UUID option = poll.optionIds().get(i % 2);
+                tasks.add(() -> voteStatus(s, poll.pollId(), option));
+            }
+            List<Integer> statuses = runTogether(tasks);
+
+            assertEquals(200, statuses.get(0), "close failed in round " + round + ": " + statuses);
+            for (int i = 1; i < statuses.size(); i++) {
+                assertTrue(statuses.get(i) == 200 || statuses.get(i) == 409,
+                        "unexpected vote status in round " + round + ": " + statuses);
+            }
+            assertEquals(closeTotal.get(), voteCount(poll.pollId()),
+                    "a vote was saved after close returned its total, round " + round + ": " + statuses);
+        }
+    }
     // ---------- helpers ----------
 
     private record Published(UUID pollId, List<UUID> optionIds) { }

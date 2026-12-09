@@ -36,6 +36,9 @@ import java.util.UUID;
  * Creating, voting in, closing and reading polls. A poll inherits its notice's audience:
  * anyone who cannot see the notice gets 404, so the poll's existence is never revealed.
  * Results are counts and percentages only; voter identity is never returned.
+ *
+ * vote and close lock the poll row (SELECT ... FOR UPDATE) so a vote can never be saved
+ * after close has returned its final total.
  */
 @Service
 @Transactional
@@ -107,7 +110,8 @@ public class PollService {
         if (actor.getRole() == Role.SYSTEM_ADMIN) {
             throw new AccessDeniedException("System administrators cannot vote");
         }
-        Poll poll = loadVisiblePoll(pollId, actor);
+        // Lock taken here; the open/closed check below runs while we hold it.
+        Poll poll = loadVisiblePoll(pollId, actor, true);
 
         PollOption option = optionId == null ? null : pollOptionRepository.findById(optionId).orElse(null);
         if (option == null || option.getPoll() == null || !Objects.equals(option.getPoll().getId(), poll.getId())) {
@@ -129,7 +133,7 @@ public class PollService {
 
     public PollResultsDto close(UUID pollId, String actorEmail) {
         User actor = loadActor(actorEmail);
-        Poll poll = pollRepository.findById(pollId)
+        Poll poll = pollRepository.findByIdForUpdate(pollId)
                 .orElseThrow(() -> new ResourceNotFoundException("Poll not found"));
         Notice notice = poll.getNotice();
 
@@ -157,7 +161,7 @@ public class PollService {
     @Transactional(readOnly = true)
     public PollResultsDto results(UUID pollId, String actorEmail) {
         User actor = loadActor(actorEmail);
-        Poll poll = loadVisiblePoll(pollId, actor);
+        Poll poll = loadVisiblePoll(pollId, actor, false);
         return buildResults(poll, actor);
     }
 
@@ -168,8 +172,10 @@ public class PollService {
                 .orElseThrow(() -> new AccessDeniedException("User not found"));
     }
 
-    private Poll loadVisiblePoll(UUID pollId, User actor) {
-        Poll poll = pollRepository.findById(pollId)
+    private Poll loadVisiblePoll(UUID pollId, User actor, boolean forUpdate) {
+        Poll poll = (forUpdate
+                ? pollRepository.findByIdForUpdate(pollId)
+                : pollRepository.findById(pollId))
                 .orElseThrow(() -> new ResourceNotFoundException("Poll not found"));
         if (!NoticeVisibility.isVisibleTo(actor, poll.getNotice())) {
             throw new ResourceNotFoundException("Poll not found");

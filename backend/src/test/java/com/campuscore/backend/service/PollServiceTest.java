@@ -94,6 +94,7 @@ class PollServiceTest {
         no.setId(UUID.randomUUID());
 
         when(pollRepository.findById(poll.getId())).thenReturn(Optional.of(poll));
+        when(pollRepository.findByIdForUpdate(poll.getId())).thenReturn(Optional.of(poll));
         when(pollOptionRepository.findById(yes.getId())).thenReturn(Optional.of(yes));
         when(pollOptionRepository.findById(no.getId())).thenReturn(Optional.of(no));
         when(pollOptionRepository.findByPollIdOrderBySortOrderAsc(poll.getId())).thenReturn(List.of(yes, no));
