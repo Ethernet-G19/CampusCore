@@ -75,6 +75,13 @@ before(async () => {
         facultyName: actor.faculty?.name ?? null, password: 'never relay this field',
       });
       if (url.pathname === '/api/v1/faculties') return reply(200, [facultyA, facultyB]);
+      const removal = req.method === 'DELETE' && url.pathname.match(/^\/api\/v1\/notices\/([^/]+)$/);
+      if (removal) {
+        actor.deletes = [...(actor.deletes || []), removal[1]];
+        actor.notices = actor.notices.filter((notice) => notice.id !== removal[1]);
+        record({ event: 'reply', status: 204 });
+        res.writeHead(204); return res.end();
+      }
       if (url.pathname !== '/api/v1/notices') return reply(404, {});
       if (req.method === 'GET') {
         const category = url.searchParams.get('category'); actor.queries.push(category);
@@ -421,4 +428,30 @@ for (const role of ['MAIN_REP', 'SUB_REP']) test(`${role} publishes to My batch 
   assert.equal(body.poll.question, 'Which day suits you?');
   assert.deepEqual(body.poll.options, ['Monday', 'Tuesday']);
   assert.ok(Date.parse(body.poll.closesAt) > Date.now());
+});
+
+const batchNotice = () => fixture('ACADEMIC', { title: 'Batch to delete', audience: 'BATCH', batchNumber: 'B24', facultyId: facultyA.id, facultyName: facultyA.name });
+
+for (const role of ['MAIN_REP', 'SUB_REP']) test(role + ' can cancel, then confirm, a notice deletion', async (t) => {
+  const notice = batchNotice();
+  const { page, actor } = await open(t, role, { notices: [notice] });
+  const start = page.getByRole('button', { name: 'Delete notice', exact: true });
+  await start.click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await visible(start);
+  assert.equal(actor.deletes, undefined);
+  await start.click();
+  await page.getByRole('button', { name: 'Yes, delete', exact: true }).click();
+  await visible(page.getByText('Notice deleted.'));
+  assert.deepEqual(actor.deletes, [notice.id]);
+  assert.equal(await page.locator('article').count(), 0);
+  await page.reload();
+  await visible(page.getByRole('heading', { name: 'No notices yet' }));
+});
+
+test('STUDENT sees no delete button', async (t) => {
+  const { page } = await open(t, 'STUDENT', { notices: [batchNotice()] });
+  await visible(page.getByText('Your Noticeboard access'));
+  await visible(page.locator('article'));
+  assert.equal(await page.getByRole('button', { name: 'Delete notice', exact: true }).count(), 0);
 });
