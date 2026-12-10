@@ -223,6 +223,19 @@ class NoticeServiceTest {
         verify(noticeRepository).save(argThat(notice -> notice.getBatch() == sibling
                 && notice.getDegree() == itDegree));
     }
+    @Test
+    void subRepCannotTargetSiblingDegreeOfOwnCohort() {
+        authorizeRep(Role.SUB_REP, cohortBatch(computing, "AI", "B24"));
+        Batch sibling = cohortBatch(computing, "IT", "B24");
+        Degree itDegree = sibling.getDegree();
+        when(degreeRepository.findById(itDegree.getId())).thenReturn(Optional.of(itDegree));
+        when(batchRepository.findByDegreeIdAndBatchNumber(itDegree.getId(), "B24")).thenReturn(List.of(sibling));
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("IT lab", "Details", NoticeCategory.ACADEMIC,
+                        NoticeAudience.DEGREE_BATCH, null, itDegree.getId()), ACTOR_EMAIL));
+        verify(noticeRepository, never()).save(any());
+    }
 
     @Test
     void repCannotPublishGeneralOrFacultyNotices() {
@@ -385,13 +398,12 @@ class NoticeServiceTest {
         return new Batch(UUID.randomUUID(), "Batch", "2024", batchNumber, degree);
     }
 
-    @ParameterizedTest
-    @EnumSource(value = Role.class, names = {"MAIN_REP", "SUB_REP"})
-    void repSeesOnlyTheDegreesOfTheirOwnCohortSortedByName(Role role) {
+        @Test
+    void mainRepSeesEveryDegreeOfTheirOwnCohortSortedByName() {
         Degree it = new Degree(UUID.randomUUID(), "IT", computing);
         Degree ai = new Degree(UUID.randomUUID(), "AI", computing);
         Degree itm = new Degree(UUID.randomUUID(), "ITM", computing);
-        degreeOptionsActor(role, cohortBatch(it, "B24"));
+        degreeOptionsActor(Role.MAIN_REP, cohortBatch(it, "B24"));
         when(batchRepository.findByDegree_Faculty_IdAndBatchNumber(computing.getId(), "B24"))
                 .thenReturn(List.of(cohortBatch(itm, "B24"), cohortBatch(it, "B24"), cohortBatch(ai, "B24")));
 
@@ -401,6 +413,21 @@ class NoticeServiceTest {
         assertEquals(List.of(ai.getId(), it.getId(), itm.getId()),
                 options.stream().map(DegreeOptionDto::id).toList());
         verify(batchRepository).findByDegree_Faculty_IdAndBatchNumber(computing.getId(), "B24");
+    }
+
+    @Test
+    void subRepSeesOnlyTheirOwnDegree() {
+        Degree it = new Degree(UUID.randomUUID(), "IT", computing);
+        Degree ai = new Degree(UUID.randomUUID(), "AI", computing);
+        Degree itm = new Degree(UUID.randomUUID(), "ITM", computing);
+        degreeOptionsActor(Role.SUB_REP, cohortBatch(it, "B24"));
+        when(batchRepository.findByDegree_Faculty_IdAndBatchNumber(computing.getId(), "B24"))
+                .thenReturn(List.of(cohortBatch(itm, "B24"), cohortBatch(it, "B24"), cohortBatch(ai, "B24")));
+
+        List<DegreeOptionDto> options = noticeService.getDegreeOptions(ACTOR_EMAIL);
+
+        assertEquals(List.of("IT"), options.stream().map(DegreeOptionDto::name).toList());
+        assertEquals(List.of(it.getId()), options.stream().map(DegreeOptionDto::id).toList());
     }
 
     @Test

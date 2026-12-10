@@ -218,6 +218,50 @@ class PollPostgresIntegrationTest {
         assertEquals(1, voteCount(cohort.poll().getId()));
     }
 
+        // ---------- Main Rep sees every degree of the cohort; Sub Rep only their own ----------
+
+    @Test
+    void mainRepOfSiblingDegreeCanReadAndVoteButSubRepCannotAndOnlyTheAuthorCanClose() throws Exception {
+        User itMainRep = account(Role.MAIN_REP, facultyA, itB24);
+        User itSubRep = account(Role.SUB_REP, facultyA, itB24);
+        UUID pollId = aiOnly.poll().getId();
+
+        results(itSubRep, pollId).andExpect(status().isNotFound());
+        results(itMainRep, pollId).andExpect(status().isOk());
+        close(itMainRep, pollId).andExpect(status().isForbidden());
+        assertNull(aiOnly.poll().getClosedAt());
+        vote(itMainRep, pollId, aiOnly.yes().getId()).andExpect(status().isOk());
+        assertEquals(1, voteCount(pollId));
+    }
+
+    @Test
+    void mainRepOfAnotherCohortOrFacultyCannotTouchTheDegreeOnlyPoll() throws Exception {
+        User otherCohort = account(Role.MAIN_REP, facultyA, aiB25);
+        User otherFaculty = account(Role.MAIN_REP, facultyB, otherFacultyB24);
+        UUID pollId = aiOnly.poll().getId();
+
+        for (User rep : List.of(otherCohort, otherFaculty)) {
+            results(rep, pollId).andExpect(status().isNotFound());
+            vote(rep, pollId, aiOnly.yes().getId()).andExpect(status().isNotFound());
+            close(rep, pollId).andExpect(status().isNotFound());
+        }
+        assertEquals(0, voteCount(pollId));
+        assertNull(aiOnly.poll().getClosedAt());
+    }
+
+    @Test
+    void mainRepFeedIncludesTheSiblingDegreeNoticeButSubRepFeedDoesNot() {
+        UUID noticeId = aiOnly.poll().getNotice().getId();
+
+        List<UUID> mainRepFeed = notices.findVisibleToBatchMember(facultyA.getId(), "B24", itB24, true)
+                .stream().map(Notice::getId).toList();
+        List<UUID> subRepFeed = notices.findVisibleToBatchMember(facultyA.getId(), "B24", itB24, false)
+                .stream().map(Notice::getId).toList();
+
+        assertTrue(mainRepFeed.contains(noticeId));
+        assertTrue(!subRepFeed.contains(noticeId));
+    }
+    
     // ---------- foreign option and duplicate vote ----------
 
     @Test

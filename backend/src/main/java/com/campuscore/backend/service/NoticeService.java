@@ -97,10 +97,12 @@ public class NoticeService {
             Batch batch = actor.getBatch();
             if (batch != null) {
                 notices = category == null
-                        ? noticeRepository.findVisibleToBatchMember(
-                                facultyId, batch.getBatchNumber(), batch.getId())
-                        : noticeRepository.findVisibleToBatchMemberByCategory(
-                                category, facultyId, batch.getBatchNumber(), batch.getId());
+        ? noticeRepository.findVisibleToBatchMember(
+                facultyId, batch.getBatchNumber(), batch.getId(),
+                actor.getRole() == Role.MAIN_REP)
+        : noticeRepository.findVisibleToBatchMemberByCategory(
+                category, facultyId, batch.getBatchNumber(), batch.getId(),
+                actor.getRole() == Role.MAIN_REP);
             } else if (facultyId == null) {
                 notices = category == null
                         ? noticeRepository.findByFacultyIsNullOrFaculty_IdOrderByCreatedAtDesc(null)
@@ -207,6 +209,9 @@ public class NoticeService {
             throw new NoticeValidationException(
                     "More than one batch in this degree has your batch number; ask an administrator to fix it.");
         }
+                if (actor.getRole() == Role.SUB_REP && !degree.getId().equals(ownBatch.getDegree().getId())) {
+            throw new AccessDeniedException("Sub Reps can only publish to their own degree.");
+        }
         notice.setDegree(degree);
         notice.setBatch(matches.get(0));
     }
@@ -262,6 +267,8 @@ public List<DegreeOptionDto> getDegreeOptions(String actorEmail) {
             .collect(Collectors.groupingBy(batch -> batch.getDegree().getId()));
     return byDegree.values().stream()
             .filter(rows -> rows.size() == 1) // two rows would make publishing fail, so don't offer it
+                        .filter(rows -> actor.getRole() != Role.SUB_REP
+                    || rows.get(0).getDegree().getId().equals(ownBatch.getDegree().getId()))
             .map(rows -> rows.get(0).getDegree())
             .sorted(Comparator.comparing(Degree::getName, String.CASE_INSENSITIVE_ORDER))
             .map(degree -> new DegreeOptionDto(degree.getId(), degree.getName()))

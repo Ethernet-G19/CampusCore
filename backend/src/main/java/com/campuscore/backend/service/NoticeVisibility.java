@@ -30,8 +30,8 @@ public final class NoticeVisibility {
                 return sameFaculty(actor, notice);
             case BATCH:
                 return sameFaculty(actor, notice) && sameBatchNumber(actor, notice);
-            case DEGREE_BATCH:
-                return sameBatchRow(actor, notice);
+                        case DEGREE_BATCH:
+                return sameBatchRow(actor, notice) || mainRepSeesCohortDegree(actor, notice);
             default:
                 return false;
         }
@@ -56,5 +56,15 @@ public final class NoticeVisibility {
                 && notice.getBatch() != null
                 && actor.getBatch().getId() != null
                 && actor.getBatch().getId().equals(notice.getBatch().getId());
+    }
+
+        private static boolean mainRepSeesCohortDegree(User actor, Notice notice) {
+        Batch actorBatch = actor.getBatch();
+        Batch noticeBatch = notice.getBatch();
+        return actor.getRole() == Role.MAIN_REP
+                && sameFaculty(actor, notice)
+                && actorBatch != null && actorBatch.getBatchNumber() != null
+                && noticeBatch != null
+                && actorBatch.getBatchNumber().equals(noticeBatch.getBatchNumber());
     }
 }

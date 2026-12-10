@@ -56,12 +56,15 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.BATCH
                    AND n.faculty.id = :facultyId AND n.batchNumber = :batchNumber)
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.DEGREE_BATCH
-                   AND n.batch.id = :batchId)
+    AND (n.batch.id = :batchId
+         OR (:mainRep = true AND n.faculty.id = :facultyId
+             AND n.batch.id IN (SELECT b.id FROM Batch b WHERE b.batchNumber = :batchNumber))))
             ORDER BY n.createdAt DESC
             """)
     List<Notice> findVisibleToBatchMember(@Param("facultyId") UUID facultyId,
                                           @Param("batchNumber") String batchNumber,
-                                          @Param("batchId") UUID batchId);
+                                          @Param("batchId") UUID batchId,
+                                          @Param("mainRep") boolean mainRep);
 
     @EntityGraph(attributePaths = {"author", "faculty"})
     @Query("""
@@ -73,11 +76,14 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.BATCH
                    AND n.faculty.id = :facultyId AND n.batchNumber = :batchNumber)
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.DEGREE_BATCH
-                   AND n.batch.id = :batchId))
+    AND (n.batch.id = :batchId
+         OR (:mainRep = true AND n.faculty.id = :facultyId
+             AND n.batch.id IN (SELECT b.id FROM Batch b WHERE b.batchNumber = :batchNumber)))))
             ORDER BY n.createdAt DESC
             """)
     List<Notice> findVisibleToBatchMemberByCategory(@Param("category") NoticeCategory category,
-                                                    @Param("facultyId") UUID facultyId,
-                                                    @Param("batchNumber") String batchNumber,
-                                                    @Param("batchId") UUID batchId);
+                                                @Param("facultyId") UUID facultyId,
+                                                @Param("batchNumber") String batchNumber,
+                                                @Param("batchId") UUID batchId,
+                                                @Param("mainRep") boolean mainRep);
 }
