@@ -254,6 +254,40 @@ class PollConcurrencyPostgresIntegrationTest {
                     "a vote was saved after close returned its total, round " + round + ": " + statuses);
         }
     }
+    @Test
+    void deleteRacingWithVotesLeavesNothingHalfDeletedAndEveryVoteIsCountedOrRefused() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            Published poll = publishPoll("Race delete " + UUID.randomUUID(), List.of("Yes", "No"));
+            UUID noticeId = jdbc.queryForObject("SELECT notice_id FROM polls WHERE id = ?", UUID.class, poll.pollId());
+            List<User> students = new ArrayList<>();
+            for (int i = 0; i < THREADS; i++) students.add(account(Role.STUDENT));
+
+            List<Callable<Integer>> tasks = new ArrayList<>();
+            tasks.add(() -> mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .delete("/api/v1/notices/" + noticeId).header("Authorization", bearer(rep)))
+                    .andReturn().getResponse().getStatus());
+            for (int i = 0; i < THREADS; i++) {
+                User s = students.get(i);
+                UUID option = poll.optionIds().get(i % 2);
+                tasks.add(() -> voteStatus(s, poll.pollId(), option));
+            }
+            List<Integer> statuses = runTogether(tasks);
+
+            String where = " in round " + round + ": " + statuses;
+            assertEquals(204, statuses.get(0), "delete failed" + where);
+            for (int i = 1; i < statuses.size(); i++) {
+                assertTrue(statuses.get(i) == 200 || statuses.get(i) == 404, "unexpected vote status" + where);
+            }
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM notices WHERE id = ?", Integer.class, noticeId),
+                    "notice left behind" + where);
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM polls WHERE id = ?", Integer.class, poll.pollId()),
+                    "poll left behind" + where);
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM poll_options WHERE poll_id = ?", Integer.class, poll.pollId()),
+                    "options left behind" + where);
+            assertEquals(0, voteCount(poll.pollId()), "votes left behind" + where);
+        }
+    }
+
     // ---------- helpers ----------
 
     private record Published(UUID pollId, List<UUID> optionIds) { }
