@@ -358,6 +358,134 @@ class NoticeServiceTest {
         assertThrows(NoticeValidationException.class, () -> noticeService.publishNotice(request, ACTOR_EMAIL));
     }
 
+    // ---- delete notices (reps only) ----
+
+    @Test
+    void mainRepDeletesSiblingDegreeNoticeAndItsPollBeforeTheNoticeRow() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        Notice notice = batchNotice(NoticeAudience.DEGREE_BATCH, computing, cohortBatch(computing, "IT", "B24"));
+        when(noticeRepository.findById(notice.getId())).thenReturn(Optional.of(notice));
+        when(noticeRepository.deleteNoticeRow(notice.getId())).thenReturn(1);
+
+        noticeService.deleteNotice(notice.getId(), ACTOR_EMAIL);
+
+        org.mockito.InOrder order = inOrder(pollService, noticeRepository);
+        order.verify(pollService).deletePollOfNotice(notice.getId());
+        order.verify(noticeRepository).deleteNoticeRow(notice.getId());
+    }
+
+    @Test
+    void subRepDeletesNoticeOfOwnDegree() {
+        Batch own = cohortBatch(computing, "AI", "B24");
+        authorizeRep(Role.SUB_REP, own);
+        Notice notice = batchNotice(NoticeAudience.DEGREE_BATCH, computing, own);
+        when(noticeRepository.findById(notice.getId())).thenReturn(Optional.of(notice));
+        when(noticeRepository.deleteNoticeRow(notice.getId())).thenReturn(1);
+
+        noticeService.deleteNotice(notice.getId(), ACTOR_EMAIL);
+
+        verify(pollService).deletePollOfNotice(notice.getId());
+        verify(noticeRepository).deleteNoticeRow(notice.getId());
+    }
+
+    @Test
+    void subRepDeletesWholeBatchNotice() {
+        Batch own = cohortBatch(computing, "AI", "B24");
+        authorizeRep(Role.SUB_REP, own);
+        Notice notice = batchNotice(NoticeAudience.BATCH, computing, own);
+        when(noticeRepository.findById(notice.getId())).thenReturn(Optional.of(notice));
+        when(noticeRepository.deleteNoticeRow(notice.getId())).thenReturn(1);
+
+        noticeService.deleteNotice(notice.getId(), ACTOR_EMAIL);
+
+        verify(pollService).deletePollOfNotice(notice.getId());
+        verify(noticeRepository).deleteNoticeRow(notice.getId());
+    }
+
+    @Test
+    void subRepCannotSeeSiblingDegreeNoticeSoDeleteLooksLikeNotFound() {
+        authorizeRep(Role.SUB_REP, cohortBatch(computing, "AI", "B24"));
+        Notice notice = batchNotice(NoticeAudience.DEGREE_BATCH, computing, cohortBatch(computing, "IT", "B24"));
+        when(noticeRepository.findById(notice.getId())).thenReturn(Optional.of(notice));
+
+        assertThrows(ResourceNotFoundException.class, () -> noticeService.deleteNotice(notice.getId(), ACTOR_EMAIL));
+        verifyNoInteractions(pollService);
+        verify(noticeRepository, never()).deleteNoticeRow(any());
+    }
+
+    @Test
+    void repCannotDeleteNoticesOfAnotherCohortOrFaculty() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        Notice otherCohort = batchNotice(NoticeAudience.BATCH, computing, cohortBatch(computing, "AI", "B25"));
+        Notice otherFaculty = batchNotice(NoticeAudience.BATCH, science, cohortBatch(science, "AI", "B24"));
+        when(noticeRepository.findById(otherCohort.getId())).thenReturn(Optional.of(otherCohort));
+        when(noticeRepository.findById(otherFaculty.getId())).thenReturn(Optional.of(otherFaculty));
+
+        assertThrows(ResourceNotFoundException.class, () -> noticeService.deleteNotice(otherCohort.getId(), ACTOR_EMAIL));
+        assertThrows(ResourceNotFoundException.class, () -> noticeService.deleteNotice(otherFaculty.getId(), ACTOR_EMAIL));
+        verifyNoInteractions(pollService);
+        verify(noticeRepository, never()).deleteNoticeRow(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = NoticeAudience.class, names = {"GENERAL", "FACULTY"})
+    void repCanSeeButCannotDeleteAdminNotices(NoticeAudience audience) {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        Notice notice = new Notice();
+        notice.setId(UUID.randomUUID());
+        notice.setAudience(audience);
+        notice.setFaculty(audience == NoticeAudience.FACULTY ? computing : null);
+        when(noticeRepository.findById(notice.getId())).thenReturn(Optional.of(notice));
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.deleteNotice(notice.getId(), ACTOR_EMAIL));
+        verifyNoInteractions(pollService);
+        verify(noticeRepository, never()).deleteNoticeRow(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"SYSTEM_ADMIN", "FACULTY_ADMIN", "STUDENT"})
+    void nonRepsCannotDeleteNotices(Role role) {
+        authorize(role, computing);
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.deleteNotice(UUID.randomUUID(), ACTOR_EMAIL));
+        verifyNoInteractions(noticeRepository, pollService);
+    }
+
+    @Test
+    void deletingAMissingNoticeIsNotFound() {
+        authorizeRep(Role.MAIN_REP, cohortBatch(computing, "AI", "B24"));
+        UUID missing = UUID.randomUUID();
+        when(noticeRepository.findById(missing)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> noticeService.deleteNotice(missing, ACTOR_EMAIL));
+        verifyNoInteractions(pollService);
+    }
+
+    @Test
+    void ifTheNoticeRowIsAlreadyGoneTheAnswerIsNotFound() {
+        Batch own = cohortBatch(computing, "AI", "B24");
+        authorizeRep(Role.SUB_REP, own);
+        Notice notice = batchNotice(NoticeAudience.BATCH, computing, own);
+        when(noticeRepository.findById(notice.getId())).thenReturn(Optional.of(notice));
+        when(noticeRepository.deleteNoticeRow(notice.getId())).thenReturn(0);
+
+        assertThrows(ResourceNotFoundException.class, () -> noticeService.deleteNotice(notice.getId(), ACTOR_EMAIL));
+    }
+
+    private Notice batchNotice(NoticeAudience audience, Faculty faculty, Batch batch) {
+        Notice notice = new Notice();
+        notice.setId(UUID.randomUUID());
+        notice.setAudience(audience);
+        notice.setFaculty(faculty);
+        if (audience == NoticeAudience.BATCH) {
+            notice.setBatchNumber(batch.getBatchNumber());
+        } else {
+            notice.setDegree(batch.getDegree());
+            notice.setBatch(batch);
+        }
+        return notice;
+    }
+
     private Batch cohortBatch(Faculty faculty, String degreeName, String batchNumber) {
         Degree degree = new Degree(UUID.randomUUID(), degreeName, faculty);
         return new Batch(UUID.randomUUID(), "Batch " + degreeName, "2024", batchNumber, degree);

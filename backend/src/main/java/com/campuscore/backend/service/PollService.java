@@ -131,6 +131,25 @@ public class PollService {
         return buildResults(poll, actor);
     }
 
+    /**
+     * Removes the poll of one notice with its options and votes, if the notice has a poll.
+     * Takes the same row lock as vote and close, so a delete and a vote can never cross.
+     * The caller deletes the notice row afterwards, in the same transaction.
+     */
+    public void deletePollOfNotice(UUID noticeId) {
+        Poll found = pollRepository.findByNoticeId(noticeId).orElse(null);
+        if (found == null) {
+            return;
+        }
+        UUID pollId = found.getId();
+        if (pollRepository.findByIdForUpdate(pollId).isEmpty()) {
+            throw new ResourceNotFoundException("Notice not found");
+        }
+        pollVoteRepository.deleteVotesOfPoll(pollId);
+        pollOptionRepository.deleteOptionsOfPoll(pollId);
+        pollRepository.deletePollRow(pollId);
+    }
+
     public PollResultsDto close(UUID pollId, String actorEmail) {
         User actor = loadActor(actorEmail);
         Poll poll = pollRepository.findByIdForUpdate(pollId)

@@ -8,7 +8,9 @@ import com.campuscore.backend.service.NoticeService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.security.Principal;
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/notices")
@@ -40,6 +43,12 @@ public class NoticeController {
             @RequestParam(required = false) NoticeCategory category, Principal actor) {
         return ResponseEntity.ok(noticeService.getNotices(category, actor.getName()));
     }
+    @DeleteMapping("/{noticeId}")
+    public ResponseEntity<Void> deleteNotice(@PathVariable UUID noticeId, Principal actor) {
+        noticeService.deleteNotice(noticeId, actor.getName());
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/degree-options")
     public ResponseEntity<List<DegreeOptionDto>> getDegreeOptions(Principal actor) {
     return ResponseEntity.ok(noticeService.getDegreeOptions(actor.getName()));

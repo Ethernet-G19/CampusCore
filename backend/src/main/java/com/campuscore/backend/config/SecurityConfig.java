@@ -49,6 +49,8 @@ public class SecurityConfig {
                         // (reps: BATCH/DEGREE_BATCH only, admins: GENERAL/FACULTY only).
                         .requestMatchers(HttpMethod.POST, "/api/v1/notices")
                                 .hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN", "MAIN_REP", "SUB_REP")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/notices/**")
+                                .hasAnyRole("MAIN_REP", "SUB_REP")
                         .requestMatchers("/api/v1/admin/appoint-faculty-admin").hasRole("SYSTEM_ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasAnyRole("SYSTEM_ADMIN", "FACULTY_ADMIN", "MAIN_REP")
                         .requestMatchers(HttpMethod.GET, "/api/v1/faculties", "/api/v1/faculties/**",

@@ -51,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -367,7 +368,130 @@ class PollPostgresIntegrationTest {
                 .andExpect(jsonPath("$.options[1].percentage").value(0.0));
     }
 
+    // ---------- delete notices (reps only) ----------
+
+    @Test
+    void mainRepOfSiblingDegreeDeletesTheDegreeNoticeWithItsPollOptionsAndVotes() throws Exception {
+        User itMainRep = account(Role.MAIN_REP, facultyA, itB24);
+        User aiStudent = account(Role.STUDENT, facultyA, aiB24);
+        UUID pollId = aiOnly.poll().getId();
+        UUID noticeId = aiOnly.poll().getNotice().getId();
+        vote(aiStudent, pollId, aiOnly.yes().getId()).andExpect(status().isOk());
+        vote(itMainRep, pollId, aiOnly.no().getId()).andExpect(status().isOk());
+        assertEquals(2, voteCount(pollId));
+
+        deleteNotice(itMainRep, noticeId).andExpect(status().isNoContent());
+
+        assertNoticeFullyGone(aiOnly);
+        assertNoticeUntouched(cohort, 0);
+        deleteNotice(itMainRep, noticeId).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void subRepDeletesADegreeNoticeOfTheirOwnDegreeEvenWhenAMainRepWroteIt() throws Exception {
+        User aiSubRep = account(Role.SUB_REP, facultyA, aiB24);
+
+        deleteNotice(aiSubRep, aiOnly.poll().getNotice().getId()).andExpect(status().isNoContent());
+
+        assertNoticeFullyGone(aiOnly);
+        assertNoticeUntouched(cohort, 0);
+    }
+
+    @Test
+    void subRepCanDeleteAWholeBatchNoticeAndTheVotesOfEveryDegreeGoWithIt() throws Exception {
+        User itSubRep = account(Role.SUB_REP, facultyA, itB24);
+        User aiStudent = account(Role.STUDENT, facultyA, aiB24);
+        User itStudent = account(Role.STUDENT, facultyA, itB24);
+        UUID pollId = cohort.poll().getId();
+        vote(aiStudent, pollId, cohort.yes().getId()).andExpect(status().isOk());
+        vote(itStudent, pollId, cohort.no().getId()).andExpect(status().isOk());
+
+        deleteNotice(itSubRep, cohort.poll().getNotice().getId()).andExpect(status().isNoContent());
+
+        assertNoticeFullyGone(cohort);
+        assertNoticeUntouched(aiOnly, 0);
+    }
+
+    @Test
+    void subRepOfSiblingDegreeCannotSeeOrDeleteTheDegreeOnlyNotice() throws Exception {
+        User itSubRep = account(Role.SUB_REP, facultyA, itB24);
+
+        deleteNotice(itSubRep, aiOnly.poll().getNotice().getId()).andExpect(status().isNotFound());
+
+        assertNoticeUntouched(aiOnly, 0);
+    }
+
+    @Test
+    void repsOfAnotherCohortOrFacultyCannotDeleteAnything() throws Exception {
+        User otherCohort = account(Role.MAIN_REP, facultyA, aiB25);
+        User otherFaculty = account(Role.MAIN_REP, facultyB, otherFacultyB24);
+
+        for (User rep : List.of(otherCohort, otherFaculty)) {
+            deleteNotice(rep, cohort.poll().getNotice().getId()).andExpect(status().isNotFound());
+            deleteNotice(rep, aiOnly.poll().getNotice().getId()).andExpect(status().isNotFound());
+        }
+
+        assertNoticeUntouched(cohort, 0);
+        assertNoticeUntouched(aiOnly, 0);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"STUDENT", "FACULTY_ADMIN", "SYSTEM_ADMIN"})
+    void nonRepsCannotDeleteNotices(Role role) throws Exception {
+        User actor = account(role, role == Role.SYSTEM_ADMIN ? null : facultyA, role == Role.STUDENT ? aiB24 : null);
+
+        deleteNotice(actor, cohort.poll().getNotice().getId()).andExpect(status().isForbidden());
+
+        assertNoticeUntouched(cohort, 0);
+    }
+
+    @Test
+    void repCanSeeButCannotDeleteAFacultyNotice() throws Exception {
+        UUID facultyNotice = insertNotice(NoticeAudience.FACULTY, null, null, null);
+        User rep = account(Role.MAIN_REP, facultyA, aiB24);
+
+        deleteNotice(rep, facultyNotice).andExpect(status().isForbidden());
+
+        assertEquals(1, rows("notices", "id", facultyNotice));
+    }
+
+    @Test
+    void aNoticeWithoutAPollCanBeDeleted() throws Exception {
+        UUID plain = insertNotice(NoticeAudience.BATCH, null, null, "B24");
+        User rep = account(Role.SUB_REP, facultyA, aiB24);
+
+        deleteNotice(rep, plain).andExpect(status().isNoContent());
+
+        assertEquals(0, rows("notices", "id", plain));
+    }
+
     // ---------- helpers ----------
+
+    private ResultActions deleteNotice(User actor, UUID noticeId) throws Exception {
+        return mvc.perform(delete("/api/v1/notices/" + noticeId).header("Authorization", bearer(actor)));
+    }
+
+    private int rows(String table, String column, UUID id) {
+        return jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE " + column + " = ?", Integer.class, id);
+    }
+
+    private void assertNoticeFullyGone(PollFixture fixture) {
+        UUID noticeId = fixture.poll().getNotice().getId();
+        UUID pollId = fixture.poll().getId();
+        assertEquals(0, rows("notices", "id", noticeId));
+        assertEquals(0, rows("polls", "id", pollId));
+        assertEquals(0, rows("poll_options", "poll_id", pollId));
+        assertEquals(0, rows("poll_votes", "poll_id", pollId));
+    }
+
+    private void assertNoticeUntouched(PollFixture fixture, int expectedVotes) {
+        UUID noticeId = fixture.poll().getNotice().getId();
+        UUID pollId = fixture.poll().getId();
+        assertEquals(1, rows("notices", "id", noticeId));
+        assertEquals(1, rows("polls", "id", pollId));
+        assertEquals(2, rows("poll_options", "poll_id", pollId));
+        assertEquals(expectedVotes, voteCount(pollId));
+    }
 
     private ResultActions vote(User actor, UUID pollId, UUID optionId) throws Exception {
         return mvc.perform(post("/api/v1/polls/" + pollId + "/votes").header("Authorization", bearer(actor))

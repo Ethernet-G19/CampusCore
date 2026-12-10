@@ -137,6 +137,31 @@ public class NoticeService {
         return result;
     }
 
+    /**
+     * Reps remove batch notices from the board, with the poll inside (options and votes too).
+     * Who may delete follows who may see: a Sub Rep reaches the cohort notices and their own
+     * degree's notices, a Main Rep reaches every degree of the cohort. A notice the rep cannot
+     * see looks like a missing one (404). GENERAL and FACULTY notices belong to the admins (403).
+     */
+    public void deleteNotice(UUID noticeId, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        if (actor.getRole() != Role.MAIN_REP && actor.getRole() != Role.SUB_REP) {
+            throw new AccessDeniedException("Only Main Reps and Sub Reps can delete notices.");
+        }
+        Notice notice = noticeRepository.findById(noticeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Notice not found"));
+        if (!NoticeVisibility.isVisibleTo(actor, notice)) {
+            throw new ResourceNotFoundException("Notice not found");
+        }
+        if (!isBatchAudience(notice.getAudience())) {
+            throw new AccessDeniedException("Reps can only delete batch notices.");
+        }
+        pollService.deletePollOfNotice(noticeId);
+        if (noticeRepository.deleteNoticeRow(noticeId) == 0) {
+            throw new ResourceNotFoundException("Notice not found");
+        }
+    }
+
     private User loadActor(String email) {
         return userRepository.findWithOrganizationByEmailIgnoreCase(email)
                 .orElseThrow(() -> new AccessDeniedException("Authenticated account was not found."));

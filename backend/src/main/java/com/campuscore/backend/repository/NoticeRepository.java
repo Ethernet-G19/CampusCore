@@ -4,6 +4,7 @@ import com.campuscore.backend.entity.Notice;
 import com.campuscore.backend.enums.NoticeCategory;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -13,6 +14,11 @@ import java.util.UUID;
 
 @Repository
 public interface NoticeRepository extends JpaRepository<Notice, UUID> {
+
+    /** Removes one notice row (its poll must already be gone). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM Notice n WHERE n.id = :id")
+    int deleteNoticeRow(@Param("id") UUID id);
 
     @EntityGraph(attributePaths = {"author", "faculty"})
     List<Notice> findAllByOrderByCreatedAtDesc();
