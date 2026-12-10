@@ -1,28 +1,10 @@
 import type { PollResultsDto } from '@/types/notice';
 import { parsePollResults } from '@/lib/poll-contract';
 import { ApiError } from './api';
+import { send, refreshOnce } from './refresh-client';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-let refreshInFlight: Promise<void> | null = null;
 
-async function send(url: string, options: RequestInit): Promise<Response> {
-  try {
-    return await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' });
-  } catch {
-    throw new ApiError(0, 'Connection Failed', 'Unable to reach the Noticeboard service');
-  }
-}
-
-async function refreshOnce(): Promise<void> {
-  if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      const response = await send('/api/auth/refresh', { method: 'POST' });
-      if (!response.ok) throw new ApiError(response.status, 'Session Error',
-        response.status === 401 ? 'Please sign in again' : 'Session renewal unavailable; please try again');
-    })().finally(() => { refreshInFlight = null; });
-  }
-  return refreshInFlight;
-}
 
 async function pollRequest(url: string, options: RequestInit): Promise<PollResultsDto> {
   let response = await send(url, options);
