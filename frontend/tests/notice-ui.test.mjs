@@ -41,8 +41,8 @@ async function waitForSignal(event, description) {
     })]);
   } finally { clearTimeout(timer); }
 }
-const isAcademicResponse = (response) => new URL(response.url()).pathname === '/api/notices'
-  && new URL(response.url()).searchParams.get('category') === 'ACADEMIC' && response.request().method() === 'GET';
+const isFeedResponse = (response) => new URL(response.url()).pathname === '/api/notices'
+  && !new URL(response.url()).searchParams.has('category') && response.request().method() === 'GET';
 
 function fixture(category = 'ACADEMIC', overrides = {}) {
   return { id: randomUUID(), title: 'UI test notice', content: 'Content supplied only by the test server.',
@@ -171,6 +171,12 @@ async function fill(page, title = 'Published UI test', content = 'New test serve
 }
 const visible = (locator) => locator.waitFor({ state: 'visible' });
 const publish = (page) => page.getByRole('button', { name: 'Publish notice', exact: true }).click();
+// The feed opens on Academics; GENERAL and FACULTY notices live under Campus Life.
+// Waiting for the first load to finish also means the page is hydrated, so the click is not lost.
+const campusLife = async (page) => {
+  await page.locator('#notice-feed[aria-busy="false"]').waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: 'Campus Life', exact: true }).click();
+};
 
 test('unauthenticated Noticeboard redirects to the existing login', async () => {
   const response = await fetch(`${origin}/dashboard/notices`, { redirect: 'manual' });
@@ -179,6 +185,7 @@ test('unauthenticated Noticeboard redirects to the existing login', async () => 
 
 for (const role of ['STUDENT']) test(`${role} sees the live feed and no functional composer`, async (t) => {
   const { page } = await open(t, role, { notices: [fixture()] });
+  await campusLife(page);
   await visible(page.getByRole('heading', { name: 'UI test notice' }));
   await visible(page.getByText('Your role has read-only access in Sprint 1.'));
   assert.equal(await page.getByRole('button', { name: /Create notice|Publish notice/ }).count(), 0);
@@ -194,7 +201,8 @@ test('System Admin can publish General notices and reload them from the API', as
   await visible(page.getByRole('heading', { name: 'Published UI test' }));
   assert.deepEqual(Object.keys(actor.posts[0]).sort(), ['audience', 'category', 'content', 'facultyId', 'title']);
   assert.equal(actor.posts[0].audience, 'GENERAL'); assert.equal(actor.posts[0].facultyId, null);
-  await page.reload(); await visible(page.getByRole('heading', { name: 'Published UI test' }));
+  await page.reload(); await campusLife(page);
+  await visible(page.getByRole('heading', { name: 'Published UI test' }));
 });
 
 test('System Admin loads real faculty options and publishes to the selected ID', async (t) => {
@@ -264,49 +272,54 @@ test('publishing disables duplicate submissions while waiting', async (t) => {
   await visible(page.getByText('Notice published successfully.')); assert.equal(actor.posts.length, 1);
 });
 
-test('category buttons request the matching API category and update the feed', async (t) => {
-  const { page, actor } = await open(t, 'STUDENT', { notices: [fixture('ACADEMIC', { title: 'Academic test' }), fixture('CAMPUS_LIFE', { title: 'Campus test' })] });
+test('tab buttons split one feed by audience and never add a category request', async (t) => {
+  const { page, actor } = await open(t, 'STUDENT', { notices: [
+    fixture('ACADEMIC', { title: 'Academic test', audience: 'BATCH', batchNumber: 'B24', facultyId: facultyA.id, facultyName: facultyA.name }),
+    fixture('CAMPUS_LIFE', { title: 'Campus test' })] });
   await visible(page.getByRole('heading', { name: 'Academic test', exact: true }));
+  assert.equal(await page.getByRole('heading', { name: 'Campus test', exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Campus Life', exact: true }).click();
   await visible(page.getByRole('heading', { name: 'Campus test', exact: true }));
   assert.equal(await page.getByRole('heading', { name: 'Academic test', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Campus Life', exact: true }).getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(actor.queries, ['ACADEMIC', 'CAMPUS_LIFE']);
+  assert.deepEqual(actor.queries, [null]);
 });
 
-test('out-of-order category responses cannot show the previous category', async (t) => {
-  const gate = noticeGate();
+test('switching tabs while the feed is loading shows only the chosen tab once the feed arrives', async (t) => {
+  const gate = noticeGate(null);
   t.after(() => gate.release.resolve());
-  const { page, actor } = await open(t, 'STUDENT', { gate, notices: [fixture('ACADEMIC', { title: 'Old category' }), fixture('CAMPUS_LIFE', { title: 'New category' })] });
+  const { page, actor } = await open(t, 'STUDENT', { gate, notices: [
+    fixture('ACADEMIC', { title: 'Academic item', audience: 'BATCH', batchNumber: 'B24', facultyId: facultyA.id, facultyName: facultyA.name }),
+    fixture('CAMPUS_LIFE', { title: 'Campus item' })] });
   await diagnose(t, page, actor, async () => {
     try {
-      await waitForSignal(gate.arrived, 'The Academic request did not reach the fixture');
+      await waitForSignal(gate.arrived, 'The feed request did not reach the fixture');
       await page.getByRole('button', { name: 'Campus Life', exact: true }).click();
-      await visible(page.getByRole('heading', { name: 'New category', exact: true }));
-      const oldResponse = page.waitForResponse(isAcademicResponse);
+      const feedResponse = page.waitForResponse(isFeedResponse);
       gate.release.resolve();
-      const response = await oldResponse;
+      const response = await feedResponse;
       assert.equal(response.status(), 200);
       assert.equal(await response.finished(), null);
-      assert.equal(await waitForSignal(gate.finished, 'The older fixture response did not complete'), true);
-      assert.equal(await page.getByRole('heading', { name: 'Old category', exact: true }).count(), 0);
-      await visible(page.getByRole('heading', { name: 'New category', exact: true }));
-      assert.deepEqual(actor.queries, ['ACADEMIC', 'CAMPUS_LIFE']);
+      assert.equal(await waitForSignal(gate.finished, 'The feed fixture response did not complete'), true);
+      await visible(page.getByRole('heading', { name: 'Campus item', exact: true }));
+      assert.equal(await page.getByRole('heading', { name: 'Academic item', exact: true }).count(), 0);
+      assert.deepEqual(actor.queries, [null]);
     } finally { gate.release.resolve(); }
   });
 });
 
-test('publication in another category switches and refreshes the live feed', async (t) => {
+test('publishing a Campus Life notice switches to its tab and refreshes the live feed', async (t) => {
   const { page, actor } = await open(t, 'SYSTEM_ADMIN');
+  assert.equal(await page.getByRole('button', { name: 'Academics', exact: true }).getAttribute('aria-pressed'), 'true');
   await composer(page); await fill(page);
-  await page.getByLabel('Category', { exact: true }).selectOption('CAMPUS_LIFE');
+  assert.equal(await page.getByLabel('Category', { exact: true }).count(), 0);
   await publish(page); await visible(page.getByRole('heading', { name: 'Published UI test' }));
   assert.equal(await page.getByRole('button', { name: 'Campus Life', exact: true }).getAttribute('aria-pressed'), 'true');
-  assert.ok(actor.queries.includes('CAMPUS_LIFE'));
+  assert.equal(actor.posts[0].category, 'CAMPUS_LIFE');
 });
 
 test('loading transitions to the honest empty state', async (t) => {
-  const gate = noticeGate();
+  const gate = noticeGate(null);
   t.after(() => gate.release.resolve());
   const { page, actor } = await open(t, 'STUDENT', { gate });
   await diagnose(t, page, actor, async () => {
@@ -315,7 +328,7 @@ test('loading transitions to the honest empty state', async (t) => {
       await visible(page.getByText('Loading notices…'));
       assert.equal(await page.locator('#notice-feed').getAttribute('aria-busy'), 'true');
       assert.equal(await page.getByRole('heading', { name: 'No notices yet' }).count(), 0);
-      const emptyResponse = page.waitForResponse(isAcademicResponse);
+      const emptyResponse = page.waitForResponse(isFeedResponse);
       gate.release.resolve();
       const response = await emptyResponse;
       assert.equal(response.status(), 200);
@@ -326,7 +339,7 @@ test('loading transitions to the honest empty state', async (t) => {
       assert.equal(await page.locator('#notice-feed').getAttribute('aria-busy'), 'false');
       assert.equal(await page.getByText('Loading notices…').count(), 0);
       assert.equal(await page.locator('article').count(), 0);
-      assert.deepEqual(actor.queries, ['ACADEMIC']);
+      assert.deepEqual(actor.queries, [null]);
     } finally { gate.release.resolve(); }
   });
 });
@@ -336,6 +349,7 @@ test('feed errors have a working retry', async (t) => {
   await visible(page.getByRole('heading', { name: 'We couldn’t load the notices' }));
   actor.getStatus = 200; actor.notices = [fixture()];
   await page.getByRole('button', { name: 'Retry notices' }).click();
+  await campusLife(page);
   await visible(page.getByRole('heading', { name: 'UI test notice' }));
 });
 
@@ -365,6 +379,7 @@ test('cards are newest first, show author/audience/time, and render content as t
     fixture('ACADEMIC', { title: 'Older test', createdAt: '2026-01-01T08:00:00Z' }),
     fixture('ACADEMIC', { title: 'Newest test', content: '<script>window.untrusted=true</script>\nSecond line', createdAt: '2026-02-01T08:00:00Z' }),
   ] });
+  await campusLife(page);
   await visible(page.getByRole('heading', { name: 'Newest test' }));
   assert.deepEqual(await page.locator('article h3').allTextContents(), ['Newest test', 'Older test']);
   assert.equal(await page.locator('article time').first().getAttribute('datetime'), '2026-02-01T08:00:00Z');
@@ -375,6 +390,7 @@ test('cards are newest first, show author/audience/time, and render content as t
 
 for (const width of [320, 375, 768, 1440]) test(`feed and composer fit a ${width}px viewport without horizontal scrolling`, async (t) => {
   const { page } = await open(t, 'SYSTEM_ADMIN', { notices: [fixture('ACADEMIC', { title: 'Long'.repeat(60), content: 'long-content'.repeat(60) })] }, { width, height: 900 });
+  await campusLife(page);
   await visible(page.locator('article'));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Feed must fit viewport');
   await page.screenshot({ path: path.join(outputDirectory, `campuscore-stage4-feed-${width}.png`), fullPage: true });
@@ -388,8 +404,8 @@ for (const width of [320, 375, 768, 1440]) test(`feed and composer fit a ${width
 for (const role of ['MAIN_REP', 'SUB_REP']) test(`${role} publishes to My batch with an optional poll`, async (t) => {
   const { page, actor } = await open(t, role);
   await composer(page);
-  await visible(page.getByText('My batch (Academics)'));
-  assert.equal(await page.getByLabel('Audience', { exact: true }).count(), 0);
+  await visible(page.getByLabel('Audience (Academics)', { exact: true }));
+  assert.deepEqual(await page.locator('#notice-scope option').evaluateAll((items) => items.map((item) => item.value)), ['BATCH', 'DEGREE_BATCH']);
   await fill(page, 'B24 orientation', 'All B24 students attend.');
   await page.getByLabel('Add a poll to this notice').check();
   await page.getByLabel('Poll question').fill('Which day suits you?');
