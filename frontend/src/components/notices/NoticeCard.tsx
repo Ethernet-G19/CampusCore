@@ -1,8 +1,13 @@
 import type { NoticeResponseDto } from '@/types/notice';
 import { tabForAudience } from '@/lib/notice-tabs';
 import PollCard from './PollCard';
+import DeleteNoticeControl from './DeleteNoticeControl';
 
-export default function NoticeCard({ notice }: { notice: NoticeResponseDto }) {
+export default function NoticeCard({ notice, canDelete = false, onDelete }: {
+  notice: NoticeResponseDto;
+  canDelete?: boolean;
+  onDelete?: (notice: NoticeResponseDto) => Promise<void>;
+}) {
   const date = new Intl.DateTimeFormat('en-GB', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Colombo',
   }).format(new Date(notice.createdAt));
@@ -33,6 +38,7 @@ export default function NoticeCard({ notice }: { notice: NoticeResponseDto }) {
           {scope}
         </span>
       </footer>
+      {canDelete && onDelete && <DeleteNoticeControl notice={notice} onDelete={onDelete} />}
     </article>
   );
 }

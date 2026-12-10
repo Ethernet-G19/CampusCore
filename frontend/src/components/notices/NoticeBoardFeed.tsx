@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { getNoticeContext, getNotices } from '@/services/noticeService';
+import { deleteNotice, getNoticeContext, getNotices } from '@/services/noticeService';
 import { ApiError } from '@/services/api';
 import type { NoticeResponseDto } from '@/types/notice';
 import type { NoticeContext } from '@/types/notice-context';
@@ -16,6 +16,11 @@ const tabs: { value: NoticeTab; label: string }[] = [
 ];
 const roleNames = { SYSTEM_ADMIN: 'System Admin', FACULTY_ADMIN: 'Faculty Admin', MAIN_REP: 'Main Rep', SUB_REP: 'Sub Rep', STUDENT: 'Student' };
 const message = (cause: unknown) => cause instanceof ApiError ? cause.message : 'Unable to load the Noticeboard. Please retry.';
+
+// Reps may remove BATCH and DEGREE_BATCH notices they can see; the server makes the final decision.
+const canDeleteNotice = (context: NoticeContext | null, notice: NoticeResponseDto) =>
+  !!context && (context.role === 'MAIN_REP' || context.role === 'SUB_REP')
+  && (notice.audience === 'BATCH' || notice.audience === 'DEGREE_BATCH');
 
 export default function NoticeBoardFeed() {
   const [tab, setTab] = useState<NoticeTab>('ACADEMICS');
@@ -47,6 +52,12 @@ export default function NoticeBoardFeed() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [reload]);
+
+  async function removeNotice(notice: NoticeResponseDto) {
+    await deleteNotice(notice.id);
+    setNotices((current) => current.filter((item) => item.id !== notice.id));
+    setSuccess('Notice deleted.');
+  }
 
   function published(notice: NoticeResponseDto) {
     setComposing(false);
@@ -97,7 +108,7 @@ export default function NoticeBoardFeed() {
                 {loading ? <div role="status" className="rounded-[20px] border border-slate-200 bg-white p-8 text-center text-sm text-slate-500"><span className="mb-4 block h-1 w-full rounded-full bg-indigo-100 motion-safe:animate-pulse" />Loading notices…</div>
                   : error ? <div role="alert" className="rounded-[20px] border border-red-200 bg-white p-7"><h3 className="font-semibold">We couldn’t load the notices</h3><p className="mt-2 text-sm text-slate-600">{error}</p><button type="button" onClick={() => setReload((value) => value + 1)} className="mt-4 min-h-11 rounded-xl bg-[#172D49] px-5 py-2 text-sm font-semibold text-white focus-visible:outline-indigo-600">Retry notices</button><Link href="/auth/login" className="ml-4 text-sm text-cyan-800 underline">Sign in</Link></div>
                   : visible.length === 0 ? <div role="status" className="rounded-[20px] border border-dashed border-slate-300 bg-white px-6 py-14 text-center"><h3 className="text-lg font-semibold">No notices yet</h3><p className="mt-2 text-sm leading-6 text-slate-500">New {tab === 'ACADEMICS' ? 'academic announcements' : 'campus updates'} will appear here when published.</p></div>
-                  : visible.map((notice) => <NoticeCard key={notice.id} notice={notice} />)}
+                  : visible.map((notice) => <NoticeCard key={notice.id} notice={notice} canDelete={canDeleteNotice(context, notice)} onDelete={removeNotice} />)}
               </section>
             </div>
             <aside aria-label="Noticeboard access" className="order-first min-w-0 space-y-4 xl:order-none xl:sticky xl:top-6">

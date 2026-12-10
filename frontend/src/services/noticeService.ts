@@ -49,6 +49,12 @@ export async function getNoticeContext(): Promise<NoticeContext> {
   return context;
 }
 
+export async function deleteNotice(noticeId: string): Promise<void> {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(noticeId)) throw new ApiError(400, 'Bad Request', 'Invalid notice');
+  await noticeRequest(`/api/notices/${noticeId}`, { method: 'DELETE' });
+}
+
 export async function getNoticeDegrees(): Promise<NoticeDegree[]> {
   const degrees = parseNoticeDegrees(await noticeRequest('/api/notices/degrees', { method: 'GET' }));
   if (!degrees) throw new ApiError(502, 'Bad Gateway', 'Invalid degree options response');
