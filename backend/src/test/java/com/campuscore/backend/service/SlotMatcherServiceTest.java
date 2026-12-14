@@ -176,4 +176,20 @@ class SlotMatcherServiceTest {
         assertThrows(AccessDeniedException.class,
                 () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));
     }
+
+    @Test
+    void searchFreeSlots_withFewerThanThreeParticipants_returnsEmptyForPrivacy() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(2L);
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
+        req.setTo(Instant.parse("2026-11-20T07:30:00Z"));
+        req.setMinDurationMinutes(30);
+
+        SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(2L, res.participantCount());
+        assertEquals(0, res.freeSlots().size());
+    }
 }

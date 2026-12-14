@@ -94,6 +94,33 @@ public class CalendarService {
         return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event));
     }
 
+    public CalendarEventResponseDto updateEvent(UUID eventId, CalendarEventRequestDto request, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        CalendarEvent event = calendarEventRepository.findById(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Calendar event not found with ID: " + eventId));
+
+        if (!canModifyEvent(event, actor)) {
+            throw new AccessDeniedException("You do not have permission to update this calendar event.");
+        }
+
+        validateTimeRange(request.getStartTime(), request.getEndTime());
+        String zone = validateAndNormalizeZone(request.getTimezone());
+        ScopeTargets targets = resolveAndAuthorizeScope(request, actor);
+
+        event.setTitle(request.getTitle().trim());
+        event.setDescription(request.getDescription() != null ? request.getDescription().trim() : null);
+        event.setEventType(request.getEventType());
+        event.setScope(request.getScope());
+        event.setFaculty(targets.faculty());
+        event.setDegree(targets.degree());
+        event.setBatch(targets.batch());
+        event.setStartTime(request.getStartTime());
+        event.setEndTime(request.getEndTime());
+        event.setTimezone(zone);
+
+        return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event));
+    }
+
     public void deleteEvent(UUID eventId, String actorEmail) {
         User actor = loadActor(actorEmail);
         CalendarEvent event = calendarEventRepository.findById(eventId)

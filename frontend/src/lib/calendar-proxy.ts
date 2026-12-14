@@ -51,7 +51,7 @@ export async function authorizeProxyRequest(request: NextRequest, requireSameOri
 
 export async function forwardBackend(
   pathWithQuery: string,
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   token: string,
   body?: string
 ) {

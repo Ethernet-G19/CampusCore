@@ -75,6 +75,17 @@ export function createCalendarEvent(payload: CalendarEventRequestDto): Promise<C
   });
 }
 
+export function updateCalendarEvent(
+  id: string,
+  payload: CalendarEventRequestDto
+): Promise<CalendarEventResponseDto> {
+  return calendarRequest<CalendarEventResponseDto>(`/api/calendar/events/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteCalendarEvent(id: string): Promise<void> {
   return calendarRequest<void>(`/api/calendar/events/${encodeURIComponent(id)}`, {
     method: 'DELETE',

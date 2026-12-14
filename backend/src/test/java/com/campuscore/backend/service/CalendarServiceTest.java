@@ -194,4 +194,34 @@ class CalendarServiceTest {
                 batch.getId()
         );
     }
+
+    @Test
+    void updateEvent_updatesOwnedBatchEvent() {
+        UUID eventId = UUID.randomUUID();
+        CalendarEvent existing = new CalendarEvent();
+        existing.setId(eventId);
+        existing.setCreatedBy(mainRep);
+        existing.setFaculty(faculty);
+        existing.setDegree(degree);
+        existing.setBatch(batch);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("rep24@campuscore.edu"))
+                .thenReturn(Optional.of(mainRep));
+        when(calendarEventRepository.findById(eventId)).thenReturn(Optional.of(existing));
+        when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
+        when(calendarEventRepository.save(any(CalendarEvent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CalendarEventRequestDto req = new CalendarEventRequestDto();
+        req.setTitle("Updated Lecture");
+        req.setEventType(EventType.LECTURE);
+        req.setScope(EventScope.BATCH);
+        req.setBatchId(batch.getId());
+        req.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        req.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+        req.setTimezone("Asia/Colombo");
+
+        CalendarEventResponseDto res = calendarService.updateEvent(eventId, req, "rep24@campuscore.edu");
+        assertEquals("Updated Lecture", res.title());
+        assertNotNull(res.batchId());
+    }
 }

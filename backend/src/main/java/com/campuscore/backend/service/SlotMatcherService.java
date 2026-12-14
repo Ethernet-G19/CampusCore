@@ -37,6 +37,7 @@ public class SlotMatcherService {
     private static final String DEFAULT_ZONE = "Asia/Colombo";
     private static final long MAX_WINDOW_DAYS = 14L;
     private static final int MIN_DURATION_MINUTES = 15;
+    private static final long MIN_PARTICIPANTS_FOR_PRIVACY = 3L;
 
     private final UserBusySlotRepository userBusySlotRepository;
     private final CalendarEventRepository calendarEventRepository;
@@ -131,6 +132,18 @@ public class SlotMatcherService {
                     minMinutes,
                     0L,
                     "No active batch participants found for slot matching.",
+                    List.of()
+            );
+        }
+        if (participantCount < MIN_PARTICIPANTS_FOR_PRIVACY) {
+            return new SlotMatchResponseDto(
+                    batchId,
+                    from,
+                    to,
+                    targetZone.getId(),
+                    minMinutes,
+                    participantCount,
+                    "At least 3 active batch participants are required to compute aggregated free slots without exposing individual availability.",
                     List.of()
             );
         }

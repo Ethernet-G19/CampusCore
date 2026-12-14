@@ -23,10 +23,6 @@ const EVENT_TYPE_BADGES: Record<EventType, { label: string; classes: string }> =
     label: 'Exam',
     classes: 'bg-rose-50 text-rose-700 border-rose-200',
   },
-  ASSIGNMENT: {
-    label: 'Assignment',
-    classes: 'bg-amber-50 text-amber-800 border-amber-200',
-  },
   LECTURE: {
     label: 'Lecture',
     classes: 'bg-[#dff1ef] text-[#006d77] border-[#b6ded9]',
@@ -786,7 +782,6 @@ export default function AcademicCalendarView() {
                     <option value="EVENT">Event</option>
                     <option value="LECTURE">Lecture</option>
                     <option value="EXAM">Exam</option>
-                    <option value="ASSIGNMENT">Assignment</option>
                     <option value="DEADLINE">Deadline</option>
                   </select>
                 </div>

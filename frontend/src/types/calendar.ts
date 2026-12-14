@@ -1,4 +1,4 @@
-export type EventType = 'EXAM' | 'ASSIGNMENT' | 'LECTURE' | 'EVENT' | 'DEADLINE';
+export type EventType = 'EXAM' | 'LECTURE' | 'EVENT' | 'DEADLINE';
 export type EventScope = 'GENERAL' | 'FACULTY' | 'DEGREE' | 'BATCH';
 
 export interface CalendarEventResponseDto {
