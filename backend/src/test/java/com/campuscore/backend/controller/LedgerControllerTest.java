@@ -14,9 +14,12 @@ import com.campuscore.backend.repository.FacultyRepository;
 import com.campuscore.backend.repository.LedgerEntryRepository;
 import com.campuscore.backend.repository.UserRepository;
 import com.campuscore.backend.service.LedgerService;
-import com.campuscore.backend.service.StorageService;
+import com.campuscore.backend.service.LocalStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
@@ -25,11 +28,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -43,12 +50,50 @@ class LedgerControllerTest {
     private final Faculty faculty = new Faculty(UUID.randomUUID(), "Faculty");
     private final Batch batch = new Batch(UUID.randomUUID(), "Batch", "2026", new Degree(UUID.randomUUID(), "Degree", faculty));
     private final String email = "actor@example.com";
+    @TempDir Path receiptDirectory;
     private MockMvc mvc;
 
     @BeforeEach
     void setup() {
-        mvc = MockMvcBuilders.standaloneSetup(new LedgerController(new LedgerService(entries, users, faculties, batches, mock(StorageService.class))))
+        mvc = MockMvcBuilders.standaloneSetup(new LedgerController(new LedgerService(entries, users, faculties, batches, new LocalStorageService(receiptDirectory.toString(), 8))))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    @Test
+    void storageLimitReturns413AndRemovesPartialUpload() throws Exception {
+        actor(Role.FACULTY_ADMIN);
+        when(batches.findById(batch.getId())).thenReturn(Optional.of(batch));
+        // A valid PDF signature and a payload far below the servlet limit reach local storage.
+        var entry = new MockMultipartFile("entry", "entry.json", "application/json",
+                body("10.00").getBytes(StandardCharsets.UTF_8));
+        var receipt = new MockMultipartFile("receipt", "receipt.pdf", "application/pdf",
+                "%PDF-1.7\n".getBytes(StandardCharsets.US_ASCII));
+
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            mvc.perform(multipart("/api/v1/ledger").file(entry).file(receipt).principal(() -> email))
+                    .andExpect(status().isPayloadTooLarge())
+                    .andExpect(jsonPath("$.message").value("Receipt exceeds the 10 MiB file size limit."));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+
+        verifyNoInteractions(entries);
+        try (var files = Files.list(receiptDirectory)) {
+            assertEquals(0, files.count());
+        }
+    }
+
+    @Test
+    void missingAndBlankPrincipalsReturn401BeforeAccessingRepositories() throws Exception {
+        mvc.perform(post("/api/v1/ledger").contentType(MediaType.APPLICATION_JSON).content(body("10.00")))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/ledger").principal(() -> " ")
+                        .contentType(MediaType.APPLICATION_JSON).content(body("10.00")))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(users, entries, faculties, batches);
     }
 
     private User actor(Role role) {

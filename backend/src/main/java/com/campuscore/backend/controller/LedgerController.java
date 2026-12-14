@@ -14,6 +14,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.http.MediaType;
 import org.springframework.http.HttpHeaders;
 import org.springframework.core.io.InputStreamResource;
@@ -58,19 +59,19 @@ public class LedgerController {
         }
         return ResponseEntity.ok(ledgerService.listEntries(scope, facultyId, batchId, type, category,
                 startDate, endDate, PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "transactionDate", "id")),
-                actor.getName()));
+                requireActorName(actor)));
     }
 
     @GetMapping("/summary")
     public ResponseEntity<LedgerSummaryResponseDto> summary(@RequestParam LedgerScope scope,
             @RequestParam UUID facultyId, @RequestParam(required = false) UUID batchId, Principal actor) {
-        return ResponseEntity.ok(ledgerService.getSummary(scope, facultyId, batchId, actor.getName()));
+        return ResponseEntity.ok(ledgerService.getSummary(scope, facultyId, batchId, requireActorName(actor)));
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<LedgerEntryResponseDto> create(@Valid @RequestBody LedgerEntryRequestDto request,
                                                         Principal actor) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(ledgerService.createEntry(request, actor.getName()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(ledgerService.createEntry(request, requireActorName(actor)));
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -78,7 +79,7 @@ public class LedgerController {
             @Valid @RequestPart("entry") LedgerEntryRequestDto request,
             @RequestPart("receipt") MultipartFile receipt, Principal actor) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ledgerService.createEntryWithReceipt(request, receipt, actor.getName()));
+                .body(ledgerService.createEntryWithReceipt(request, receipt, requireActorName(actor)));
     }
 
     @GetMapping("/{entryId}/receipt")
@@ -86,7 +87,7 @@ public class LedgerController {
             @RequestParam LedgerScope scope, @RequestParam UUID facultyId,
             @RequestParam(required = false) UUID batchId, Principal actor) {
         InputStreamResource content = new InputStreamResource(
-                ledgerService.readReceipt(entryId, scope, facultyId, batchId, actor.getName()));
+                ledgerService.readReceipt(entryId, scope, facultyId, batchId, requireActorName(actor)));
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"receipt\"")
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
@@ -99,7 +100,15 @@ public class LedgerController {
             @RequestParam(required = false) UUID batchId,
             @Valid @RequestBody(required = false) LedgerReversalRequestDto request, Principal actor) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ledgerService.reverseEntry(entryId, scope, facultyId, batchId, request, actor.getName()));
+                .body(ledgerService.reverseEntry(entryId, scope, facultyId, batchId, request, requireActorName(actor)));
+    }
+
+    private static String requireActorName(Principal actor) {
+        String name = actor == null ? null : actor.getName();
+        if (name == null || name.isBlank()) {
+            throw new BadCredentialsException("Invalid session");
+        }
+        return name;
     }
 
     @ExceptionHandler({MissingServletRequestParameterException.class, IllegalArgumentException.class})

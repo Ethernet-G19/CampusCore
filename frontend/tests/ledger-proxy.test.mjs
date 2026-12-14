@@ -87,6 +87,26 @@ test('summary and reversal use scoped URLs and sanitize responses', async () => 
  assert.equal(reverse.status,201); assert.equal((await reverse.json()).type,'EXPENSE');
 });
 
+test('receiptless multipart creates an entry through the backend JSON endpoint', async () => {
+  const jwt = await token();
+  const form = new FormData();
+  form.append('entry', new Blob([JSON.stringify(input)], {type:'application/json'}), 'entry.json');
+  const created = {...entry, hasReceipt:false};
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), 'http://ledger-backend.test/api/v1/ledger');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers.Authorization, 'Bearer ' + jwt);
+    assert.equal(init.headers['Content-Type'], 'application/json');
+    assert.deepEqual(JSON.parse(init.body), input);
+    return Response.json(created, {status:201});
+  };
+  const result = await loader()('src/app/api/ledger/route.ts').POST(req('/api/ledger', jwt, {
+    method:'POST', headers:{origin:'https://campus.test'}, body:form
+  }));
+  assert.equal(result.status, 201);
+  assert.deepEqual(await result.json(), created);
+});
+
 test('multipart without receipt forwards JSON and backend failure is sanitized', async () => {
  const jwt = await token(); const form = new FormData(); form.append('entry',new Blob([JSON.stringify(input)],{type:'application/json'}),'entry.json');
  globalThis.fetch = async (_url, init) => { assert.equal(init.headers['Content-Type'],'application/json'); assert.deepEqual(JSON.parse(init.body),input); return Response.json({message:'internal filesystem path'}, {status:500}); };
