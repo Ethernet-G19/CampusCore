@@ -1,0 +1,275 @@
+// Opt-in T8A acceptance: production Next.js -> real Spring Boot -> a NEW local test DB.
+// Run from frontend. Supply T8A_PG_PORT for a dedicated cluster and installed browser paths.
+import { before, after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
+import path from 'node:path';
+
+assert.equal(process.env.T8A_LIVE_TESTS, 'true', 'Explicitly enable T8A_LIVE_TESTS=true');
+const pgPort = process.env.T8A_PG_PORT;
+assert.match(pgPort || '', /^\d+$/, 'Supply the port of a dedicated test cluster');
+assert.notEqual(pgPort, '5432', 'Do not use the shared default PostgreSQL port');
+const pgBin = process.env.T8A_PG_BIN || '/Applications/Postgres.app/Contents/Versions/latest/bin';
+const pgUser = process.env.T8A_PG_USER || 't8a_review';
+const database = `campuscore_t8a_${randomUUID().slice(0, 8)}_test`;
+const output = process.env.T8A_ARTIFACTS || `/private/tmp/${database}`;
+mkdirSync(output, { recursive: true, mode: 0o700 });
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const key = randomBytes(64).toString('base64');
+const children = [], actors = new Map(), privateValues = new Set([key]);
+const roles = { SYSTEM_ADMIN: 'System Administrator', FACULTY_ADMIN: 'Faculty Administrator', MAIN_REP: 'Main Representative', SUB_REP: 'Sub Representative', STUDENT: 'Student' };
+const environments = Object.fromEntries(['PATH', 'HOME', 'JAVA_HOME', 'TMPDIR', 'LANG'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
+let browser, origin, api, backendLog = '', nextLog = '', facultyA, facultyB;
+const redact = value => {
+  let result = String(value);
+  for (const secret of privateValues) result = result.replaceAll(secret, '[REDACTED]');
+  return result.replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED JWT]');
+};
+const quote = value => `'${String(value).replaceAll("'", "''")}'`;
+function sql(statement, db = database) {
+  const r = spawnSync(path.join(pgBin, 'psql'), ['-X', '-w', '-h', '127.0.0.1', '-p', pgPort, '-U', pgUser, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1'], {
+    env: { ...environments, PGPASSWORD: '', PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
+  });
+  assert.equal(r.status, 0, redact(r.stderr)); return r.stdout.trim();
+}
+async function port() {
+  const server = createServer();
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  const result = server.address().port; await new Promise(resolve => server.close(resolve)); return result;
+}
+function start(command, args, cwd, env, onLog) {
+  const child = spawn(command, args, { cwd, env: { ...environments, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', data => onLog(data.toString())); child.stderr.on('data', data => onLog(data.toString()));
+  children.push(child); return child;
+}
+async function ready(url, child, status) {
+  for (let i = 0; i < 200; i++) {
+    assert.equal(child.exitCode, null, 'Service exited during startup');
+    try { if ((await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(1000) })).status === status) return; } catch { /* starting */ }
+    await pause(150);
+  }
+  throw Error('Service startup timed out; inspect redacted logs');
+}
+async function spring(route, body, actor, status = 200) {
+  const response = await fetch(api + route, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(actor ? { Authorization: `Bearer ${actor.token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  assert.equal(response.status, status, `Spring ${route}`); return response.json();
+}
+async function account(role, facultyId) {
+  const token = randomUUID(), password = randomBytes(24).toString('base64url');
+  privateValues.add(token); privateValues.add(password);
+  const actor = { role, email: `${role.toLowerCase()}-${randomUUID().slice(0, 8)}@t8a.test`, password, displayName: `Shell ${roles[role]}` };
+  sql(`INSERT INTO magic_link_tokens(token_hash,email,assigned_role,faculty_id,expires_at) VALUES (${quote(createHash('sha256').update(token).digest('hex'))},${quote(actor.email)},${quote(role)},${facultyId ? quote(facultyId) + '::uuid' : 'NULL'},now()+interval '1 hour');`);
+  await spring('/api/v1/auth/magic-link/redeem', { token, firstName: 'Shell', lastName: roles[role], password });
+  const login = await spring('/api/v1/auth/login', { email: actor.email, password });
+  actor.token = login.accessToken; privateValues.add(login.accessToken); privateValues.add(login.refreshToken);
+  actors.set(role, actor); return actor;
+}
+async function open(t, role = 'STUDENT', viewport = { width: 1920, height: 1080 }, route = '/dashboard') {
+  const actor = actors.get(role), context = await browser.newContext({ viewport });
+  const errors = []; const page = await context.newPage(); page.on('pageerror', error => errors.push(redact(error.message)));
+  t.after(async () => { await context.close(); assert.deepEqual(errors, [], 'No uncaught browser errors'); });
+  const response = await context.request.post(origin + '/api/auth/login', { data: { identifier: actor.email, password: actor.password } });
+  assert.equal(response.status(), 200, 'Real Next login');
+  for (const cookie of await context.cookies()) privateValues.add(cookie.value);
+  if (route) await page.goto(origin + route);
+  return { actor, context, page };
+}
+async function settled(page) {
+  await page.locator('header').getByText('Loading profile…').waitFor({ state: 'hidden' });
+  await page.locator('section[aria-busy=true]').waitFor({ state: 'hidden' });
+}
+async function fits(page) {
+  const bounds = await page.evaluate(() => ({ viewport: innerWidth, width: document.documentElement.scrollWidth }));
+  assert.ok(bounds.width <= bounds.viewport, `Horizontal overflow: ${JSON.stringify(bounds)}`);
+}
+async function menu(page) { await page.getByRole('button', { name: 'Open navigation menu', exact: true }).click(); }
+const visible = locator => locator.waitFor({ state: 'visible' });
+
+before(async () => {
+  assert.equal(sql(`SELECT count(*) FROM pg_database WHERE datname=${quote(database)}`, 'postgres'), '0');
+  sql(`CREATE DATABASE ${database} TEMPLATE template0`, 'postgres');
+  const backendPort = await port(), nextPort = await port();
+  api = `http://127.0.0.1:${backendPort}`; origin = `http://localhost:${nextPort}`;
+  const backend = start('java', ['-jar', path.resolve('../backend/target/backend-0.0.1-SNAPSHOT.jar'), '--server.address=127.0.0.1', `--server.port=${backendPort}`, '--spring.flyway.clean-disabled=true', '--spring.flyway.baseline-on-migrate=false'], path.resolve('../backend'), {
+    DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`, DB_USERNAME: pgUser, DB_PASSWORD: '', JWT_SECRET_KEY: key, JWT_EXPIRATION: '900000', MAIL_HOST: '127.0.0.1', MAIL_PORT: '1',
+  }, value => { backendLog += value; });
+  await ready(api + '/api/v1/session', backend, 401);
+  const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
+  await ready(origin + '/dashboard', next, 307);
+  assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success'), '1,2,3,4,5');
+  const admin = await account('SYSTEM_ADMIN');
+  facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
+  facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);
+  for (const role of Object.keys(roles).slice(1)) await account(role, facultyA.id);
+  for (let i = 0; i < 7; i++) await spring('/api/v1/notices', { title: `T8A Academic ${i}`, content: `Persisted notice ${i}. ` + (i === 6 ? 'LongContent'.repeat(40) : 'Campus update.'), category: 'ACADEMIC', audience: 'GENERAL', facultyId: null }, admin, 201);
+  await spring('/api/v1/notices', { title: 'Other faculty only', content: 'Must be scoped by Spring.', category: 'ACADEMIC', audience: 'FACULTY', facultyId: facultyB.id }, admin, 201);
+  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
+  writeFileSync(path.join(output, 'environment.json'), JSON.stringify({ database, pgPort, origin, api }, null, 2));
+  console.log(`T8A isolated services: PostgreSQL ${pgPort}/${database}; Spring ${backendPort}; Next ${nextPort}`);
+}, { timeout: 90000 });
+
+after(async () => {
+  await browser?.close();
+  for (const child of children.reverse()) if (child.exitCode === null && child.signalCode === null) await new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
+  writeFileSync(path.join(output, 'spring.log'), redact(backendLog), { mode: 0o600 });
+  writeFileSync(path.join(output, 'next.log'), redact(nextLog), { mode: 0o600 });
+});
+
+for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]) test(`${role} ${width}px: identity, Home/feed, navigation, active state and Noticeboard`, async t => {
+  const { page } = await open(t, role, { width, height: width === 1920 ? 1080 : 900 });
+  await settled(page); await visible(page.locator('header').getByText(roles[role], { exact: true }));
+  await visible(page.locator('header').getByText(actors.get(role).displayName, { exact: true }));
+  assert.equal(await page.locator('main article').count(), 5, 'Home shows five newest persisted notices');
+  if (role !== 'SYSTEM_ADMIN') assert.ok(!(await page.locator('main').textContent()).includes('Other faculty only'));
+  await fits(page);
+  const main = await page.locator('main').boundingBox();
+  if (width === 1920) {
+    assert.equal((await page.locator('#workspace-sidebar').boundingBox()).width, 280);
+    assert.equal((await page.locator('header').boundingBox()).height, 92);
+    const feed = await page.getByRole('group', { name: 'Home notice category' }).boundingBox();
+    const glance = await page.getByRole('complementary', { name: 'At a glance' }).boundingBox();
+    assert.ok(Math.abs(feed.width / (feed.width + glance.width) - 0.65) < 0.02);
+    assert.ok(main.x >= 280);
+  } else { assert.ok(main.x < 40); await menu(page); }
+  await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Home' }));
+  assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).count(), role === 'SYSTEM_ADMIN' ? 1 : 0);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 7);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true] a, #workspace-sidebar [aria-disabled=true] button').count(), 0);
+  await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
+  await page.waitForURL('**/dashboard/notices'); await settled(page); await visible(page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }));
+  await fits(page);
+  assert.equal(await page.getByRole('complementary', { name: 'At a glance' }).count(), 0, 'Home composition does not wrap module pages');
+  assert.equal(await page.getByRole('button', { name: '+ Create notice', exact: true }).count(), ['SYSTEM_ADMIN', 'FACULTY_ADMIN'].includes(role) ? 1 : 0);
+  if (width < 1024) { await menu(page); }
+  await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Noticeboard' }));
+  await page.locator('#workspace-sidebar').getByRole('link', { name: 'Home', exact: true }).click();
+  await page.waitForURL('**/dashboard'); await settled(page);
+  const header = await page.locator('header').boundingBox();
+  const heading = await page.getByRole('heading', { name: 'Welcome back, Shell.', exact: true }).boundingBox();
+  assert.ok(heading.y >= header.y + header.height, 'Navigation focus must keep the destination heading below the sticky header');
+  if (role === 'STUDENT') await page.screenshot({ path: path.join(output, `home-${width}.png`), fullPage: true });
+});
+
+test('Home shows a real empty category and returns to populated newest-first feed', async t => {
+  const { page } = await open(t); await settled(page);
+  await page.getByRole('button', { name: 'Campus Life', exact: true }).click();
+  await visible(page.getByText('No notices yet', { exact: true }));
+  assert.equal(await page.getByRole('button', { name: 'Campus Life', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: 'Academics', exact: true }).click(); await settled(page);
+  const data = await (await page.request.get(origin + '/api/notices?category=ACADEMIC')).json();
+  assert.deepEqual(await page.locator('main article h3').allTextContents(), data.slice(0, 5).map(n => n.title));
+});
+
+test('Home loading states, feed failure/retry and profile failure/retry recover against real services', async t => {
+  const { page } = await open(t, 'STUDENT', { width: 375, height: 900 }, null);
+  let release; const gate = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  await page.route('**/api/notices**', async route => { await gate; await route.continue(); });
+  await page.goto(origin + '/dashboard');
+  await visible(page.getByText('Loading campus notices…', { exact: true })); await visible(page.getByText('Loading profile…', { exact: true }));
+  await page.screenshot({ path: path.join(output, 'home-loading.png'), fullPage: true });
+  release(); await settled(page); await page.unrouteAll({ behavior: 'wait' });
+  await page.route('**/api/notices?**', route => route.fulfill({ status: 503, json: { error: 'Test outage' } }));
+  await page.route('**/api/notices/context', route => route.fulfill({ status: 503, json: { error: 'Test outage' } }));
+  await page.reload(); await visible(page.getByText('Campus updates could not be loaded.', { exact: true }));
+  await visible(page.getByRole('button', { name: 'Retry profile', exact: true })); await fits(page);
+  await page.screenshot({ path: path.join(output, 'home-error.png'), fullPage: true });
+  await page.unrouteAll({ behavior: 'wait' });
+  await page.getByRole('button', { name: 'Retry', exact: true }).click(); await page.getByRole('button', { name: 'Retry profile', exact: true }).click();
+  await visible(page.locator('header').getByText('Student', { exact: true })); await settled(page); assert.equal(await page.locator('main article').count(), 5);
+});
+
+test('late Home response cannot overwrite the newly selected category', async t => {
+  const { page } = await open(t, 'STUDENT', { width: 375, height: 900 }, null);
+  let release; const gate = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  await page.route('**/api/notices?category=ACADEMIC', async route => { await gate; await route.continue(); });
+  await page.goto(origin + '/dashboard'); await visible(page.getByText('Loading campus notices…', { exact: true }));
+  await page.getByRole('button', { name: 'Campus Life', exact: true }).click(); await visible(page.getByText('No notices yet', { exact: true }));
+  release(); await page.unrouteAll({ behavior: 'wait' });
+  assert.equal(await page.locator('main article').count(), 0); await visible(page.getByText('No notices yet', { exact: true }));
+});
+
+test('mobile keyboard: focus trap, Escape, close button, backdrop and navigation focus', async t => {
+  const { page } = await open(t, 'STUDENT', { width: 375, height: 900 }); await settled(page);
+  const toggle = page.getByRole('button', { name: 'Open navigation menu', exact: true });
+  const close = page.getByRole('button', { name: 'Close menu', exact: true });
+  await toggle.focus(); await page.keyboard.press('Enter'); await visible(page.getByRole('dialog', { name: 'CampusCore navigation' }));
+  assert.equal(await close.evaluate(e => e === document.activeElement), true);
+  await page.locator('#workspace-sidebar').getByRole('link', { name: 'CampusCore', exact: true }).focus();
+  await page.keyboard.press('Shift+Tab'); assert.equal(await page.getByRole('button', { name: 'Sign out', exact: true }).evaluate(e => e === document.activeElement), true);
+  await page.keyboard.press('Tab'); assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'CampusCore', exact: true }).evaluate(e => e === document.activeElement), true);
+  await page.keyboard.press('Escape'); assert.equal(await toggle.evaluate(e => e === document.activeElement), true);
+  await menu(page); await close.click(); assert.equal(await toggle.evaluate(e => e === document.activeElement), true);
+  await menu(page); await page.getByRole('button', { name: 'Close navigation menu', exact: true }).click({ position: { x: 370, y: 300 } }); assert.equal(await toggle.evaluate(e => e === document.activeElement), true);
+  await menu(page); await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).focus(); await page.keyboard.press('Enter');
+  await page.waitForURL('**/dashboard/notices');
+  await page.waitForFunction(() => document.activeElement?.id === 'workspace-main', null, { timeout: 3000 });
+  assert.equal(await page.locator('#workspace-main').evaluate(e => e === document.activeElement), true, 'Focus moves into destination content after drawer navigation');
+  await menu(page); await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
+  assert.equal(await toggle.evaluate(e => e === document.activeElement), true, 'Selecting the current route restores the menu toggle');
+});
+
+test('open mobile drawer resets when resized to desktop', async t => {
+  const { page } = await open(t, 'STUDENT', { width: 375, height: 900 }); await settled(page); await menu(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole('dialog').waitFor({ state: 'hidden', timeout: 3000 });
+  await page.setViewportSize({ width: 375, height: 900 });
+  assert.equal(await page.getByRole('button', { name: 'Open navigation menu', exact: true }).getAttribute('aria-expanded'), 'false');
+});
+
+test('skip link reaches main; desktop sidebar/header stay fixed while scrolling', async t => {
+  const { page } = await open(t); await settled(page);
+  await page.keyboard.press('Tab'); assert.equal(await page.getByRole('link', { name: 'Skip to main content', exact: true }).evaluate(e => e === document.activeElement), true);
+  await page.keyboard.press('Enter'); assert.equal(await page.locator('main').evaluate(e => e === document.activeElement), true);
+  await page.evaluate(() => window.scrollTo(0, 600));
+  assert.equal((await page.locator('header').boundingBox()).y, 0); assert.equal((await page.locator('#workspace-sidebar').boundingBox()).y, 0);
+});
+
+test('all five real sessions enforce admin routing, protect cookies and sign out', async t => {
+  for (const role of Object.keys(roles)) {
+    const { page, context } = await open(t, role); await settled(page);
+    const cookies = await context.cookies();
+    for (const name of ['campuscore_token', 'campuscore_refresh']) { const cookie = cookies.find(c => c.name === name); assert.ok(cookie?.httpOnly && cookie.secure && cookie.sameSite === 'Lax'); }
+    const session = await (await page.request.get(origin + '/api/notices/context')).json(); assert.equal(session.role, role); assert.equal(session.displayName, actors.get(role).displayName);
+    assert.equal(await page.evaluate(() => document.cookie.includes('campuscore_')), false);
+    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+    await page.goto(origin + '/admin/academic'); await page.waitForURL(role === 'SYSTEM_ADMIN' ? '**/admin/academic' : '**/dashboard');
+    if (role === 'SYSTEM_ADMIN') await page.goto(origin + '/dashboard');
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await page.waitForURL('**/auth/login');
+    assert.equal((await context.cookies()).filter(c => ['campuscore_token', 'campuscore_refresh'].includes(c.name)).length, 0);
+    await page.goto(origin + '/dashboard'); await page.waitForURL('**/auth/login');
+  }
+});
+
+for (const width of [1024, 1280, 1440]) test(`${width}px desktop breakpoint keeps module width and keyboard navigation usable`, async t => {
+  const { page } = await open(t, 'STUDENT', { width, height: 900 }); await settled(page); await fits(page);
+  assert.equal(await page.getByRole('button', { name: 'Open navigation menu', exact: true }).isVisible(), false);
+  const shield = await page.locator('#workspace-sidebar img[src="/shell-icons/shield.svg"]').boundingBox();
+  assert.equal(shield.width, 20); assert.equal(shield.height, 20);
+  await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).focus();
+  await page.keyboard.press('Enter'); await page.waitForURL('**/dashboard/notices'); await settled(page); await fits(page);
+});
+
+test('Academic Administration integration finding is reproducible and remains separately scoped', async t => {
+  const { page, actor } = await open(t, 'SYSTEM_ADMIN'); await settled(page);
+  const requests = [];
+  // Observe and abort legacy direct calls; never contact an existing service on port 8080.
+  await page.route(/http:\/\/localhost:8080\/api\/v1\/(faculties|degrees|batches)(\?|$)/, async route => {
+    requests.push({ url: route.request().url(), authorization: route.request().headers().authorization });
+    await route.abort('failed');
+  });
+  await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).click();
+  await page.waitForURL('**/admin/academic');
+  await visible(page.getByText('Academic data could not be loaded:', { exact: true }));
+  assert.equal(requests.length, 3); assert.ok(requests.every(r => !r.authorization));
+  assert.equal((await fetch(api + '/api/v1/faculties')).status, 401);
+  assert.equal((await spring('/api/v1/faculties', undefined, actor)).length, 2);
+  console.log('SEPARATE FINDING: academic browser calls localhost:8080 directly without Authorization; isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
+  await page.getByRole('link', { name: 'Noticeboard', exact: true }).click(); await page.waitForURL('**/dashboard/notices'); await settled(page);
+});

@@ -8,7 +8,6 @@ import type { NoticeCategory, NoticeResponseDto } from '@/types/notice';
 import type { NoticeContext } from '@/types/notice-context';
 import NoticeCard from './NoticeCard';
 import NoticeComposer, { canPublish } from './NoticeComposer';
-import LogoutButton from '@/components/layout/LogoutButton';
 
 const categories: { value: NoticeCategory; label: string }[] = [
   { value: 'ACADEMIC', label: 'Academics' }, { value: 'CAMPUS_LIFE', label: 'Campus Life' },
@@ -61,27 +60,9 @@ export default function NoticeBoardFeed() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#172D49]">
+    <div className="mx-auto min-w-0 max-w-[1500px] text-[#172D49]">
       <a href="#notice-feed" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3">Skip to notice feed</a>
-      <aside className="hidden border-r border-slate-200 bg-white lg:fixed lg:inset-y-0 lg:flex lg:w-60 lg:flex-col lg:px-5 lg:py-8">
-        <Link href="/dashboard" className="text-2xl font-bold tracking-tight">Campus<span className="text-[#007E9B]">Core</span></Link>
-        <p className="mt-1 text-xs text-slate-500">University workspace</p>
-        <nav aria-label="Workspace" className="mt-9 space-y-2 border-t border-slate-100 pt-6 text-sm">
-          <Link href="/dashboard" className="block rounded-xl px-4 py-3 text-[#3E6289] hover:bg-slate-50">Dashboard</Link>
-          <Link href="/dashboard/notices" aria-current="page" className="block rounded-xl border-l-4 border-[#16B6C9] bg-cyan-50 px-4 py-3 font-semibold text-cyan-900">Noticeboard</Link>
-          {context?.role === 'SYSTEM_ADMIN' && <Link href="/admin/academic" className="block rounded-xl px-4 py-3 text-[#3E6289] hover:bg-slate-50">Academic management</Link>}
-        </nav>
-        <div className="mt-auto rounded-2xl bg-slate-50 p-4 text-xs leading-6 text-slate-500">Your campus, connected.<br />Updates for your community.</div>
-      </aside>
-      <div className="lg:ml-60">
-        <header className="flex min-h-20 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4 sm:px-10">
-          <Link href="/dashboard" className="text-sm font-semibold text-[#3E6289]">CampusCore <span className="mx-2 text-slate-300">/</span> Workspace</Link>
-          <div className="flex min-w-0 items-center gap-4">
-            {context && <div className="min-w-0 text-right"><p className="max-w-56 truncate text-sm font-semibold">{context.displayName}</p><p className="text-xs text-[#3E6289]">{roleNames[context.role]}</p></div>}
-            <LogoutButton />
-          </div>
-        </header>
-        <main className="mx-auto max-w-7xl px-4 py-7 sm:px-10 sm:py-10">
+        <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-cyan-800">Your campus, connected</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Campus Noticeboard</h1>
           <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-500">Stay up to date with the latest academic announcements and campus life.</p>
@@ -115,8 +96,7 @@ export default function NoticeBoardFeed() {
                 </>}
             </aside>
           </div>
-        </main>
-      </div>
+        </div>
     </div>
   );
 }
