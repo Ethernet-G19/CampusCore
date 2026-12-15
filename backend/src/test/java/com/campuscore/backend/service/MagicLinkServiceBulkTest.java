@@ -10,6 +10,7 @@ import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.MagicLinkToken;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.Role;
+import com.campuscore.backend.exception.InvalidOperationException;
 import com.campuscore.backend.exception.RateLimitExceededException;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.FacultyRepository;
@@ -26,6 +27,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.time.Clock;
@@ -34,6 +36,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -65,10 +68,10 @@ class MagicLinkServiceBulkTest {
     void setUp() {
         properties = new MagicLinkProperties();
         properties.setBaseUrl("https://campus.example");
-        properties.setAllowedEmailDomains(List.of("uom.lk", "university.edu"));
+        properties.setAllowedEmailDomains(List.of("uom.lk"));
         properties.setRateLimitMaxInvitations(5);
         properties.setRateLimitWindowSeconds(60);
-        properties.setMaxBulkBatchSize(100);
+        properties.setMaxBulkBatchSize(50);
 
         rateLimiter = new InvitationRateLimiter(properties, Clock.fixed(Instant.parse("2026-11-28T12:00:00Z"), ZoneOffset.UTC));
         magicLinkService = new MagicLinkService(
@@ -190,6 +193,40 @@ class MagicLinkServiceBulkTest {
                 bulkRequest(faculty.getId(), batch.getId(), List.of("s4@uom.lk")),
                 ACTOR_EMAIL
         ));
+    }
+
+    @Test
+    void bulkInviteRejectsMoreThanFiftyEntries() {
+        authorize(Role.SYSTEM_ADMIN, null, null);
+        when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
+        when(batchRepository.findWithOrganizationById(batch.getId())).thenReturn(Optional.of(batch));
+        List<String> emails = IntStream.range(0, 51)
+                .mapToObj(index -> "student" + index + "@uom.lk")
+                .toList();
+
+        assertThrows(InvalidOperationException.class, () -> magicLinkService.bulkInviteStudents(
+                bulkRequest(faculty.getId(), batch.getId(), emails), ACTOR_EMAIL));
+        verifyNoInteractions(magicLinkTokenRepository, mailSender);
+    }
+
+    @Test
+    void concurrentDuplicateInviteIsSkippedAfterDatabaseUniqueConflict() {
+        authorize(Role.MAIN_REP, faculty, batch);
+        when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
+        when(batchRepository.findWithOrganizationById(batch.getId())).thenReturn(Optional.of(batch));
+        when(userRepository.existsByEmailIgnoreCase("race@uom.lk")).thenReturn(false);
+        when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(
+                eq("race@uom.lk"), any())).thenReturn(false, false, true);
+        when(magicLinkTokenRepository.save(any(MagicLinkToken.class)))
+                .thenThrow(new DataIntegrityViolationException("pending email unique index"));
+
+        BulkInviteStudentsResponse response = magicLinkService.bulkInviteStudents(
+                bulkRequest(faculty.getId(), batch.getId(), List.of("race@uom.lk")), ACTOR_EMAIL);
+
+        assertEquals(0, response.sentCount());
+        assertEquals(1, response.skippedCount());
+        assertEquals(BulkInviteItemStatus.SKIPPED_PENDING_INVITATION, response.results().get(0).status());
+        verify(mailSender, never()).send(any(MimeMessage.class));
     }
 
     @Test

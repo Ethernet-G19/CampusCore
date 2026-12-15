@@ -14,6 +14,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.*;
@@ -73,7 +74,7 @@ class AuthWorkflowIntegrationTest {
     @MockitoBean JavaMailSender mail;
 
     User account(Role role) {
-        User user = new User(); user.setEmail(UUID.randomUUID() + "@university.test");
+        User user = new User(); user.setEmail(UUID.randomUUID() + "@uom.lk");
         user.setFirstName("Integration"); user.setLastName("Reviewer"); user.setRole(role);
         user.setActivated(true); user.setPassword(passwords.encode(PASSWORD));
         return users.saveAndFlush(user);
@@ -109,7 +110,7 @@ class AuthWorkflowIntegrationTest {
         when(mail.createMimeMessage()).thenAnswer(call -> new MimeMessage((jakarta.mail.Session)null));
         User admin = account(Role.SYSTEM_ADMIN);
         Faculty faculty = faculties.saveAndFlush(new Faculty(null, "Integration " + UUID.randomUUID()));
-        String email = UUID.randomUUID() + "@university.test";
+        String email = UUID.randomUUID() + "@uom.lk";
         String adminJwt = login(admin).get("accessToken").asText();
         ok(post("/api/v1/admin/appoint-faculty-admin", Map.of("email", email, "role", "FACULTY_ADMIN", "facultyId", faculty.getId()), adminJwt));
         ArgumentCaptor<MimeMessage> message = ArgumentCaptor.forClass(MimeMessage.class); verify(mail).send(message.capture());
@@ -135,13 +136,30 @@ class AuthWorkflowIntegrationTest {
         assertEquals(204, post("/api/v1/auth/logout", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
         assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
     }
+
+    @Test void pendingInvitationsAreUniqueByNormalizedEmail() {
+        String email = UUID.randomUUID() + "@uom.lk";
+        MagicLinkToken first = new MagicLinkToken();
+        first.setEmail(email);
+        first.setTokenHash(SecurityUtils.hashToken(UUID.randomUUID().toString()));
+        first.setAssignedRole(Role.STUDENT);
+        first.setExpiresAt(Instant.now().plusSeconds(3600));
+        invitations.saveAndFlush(first);
+
+        MagicLinkToken duplicate = new MagicLinkToken();
+        duplicate.setEmail(email.toUpperCase());
+        duplicate.setTokenHash(SecurityUtils.hashToken(UUID.randomUUID().toString()));
+        duplicate.setAssignedRole(Role.STUDENT);
+        duplicate.setExpiresAt(Instant.now().plusSeconds(3600));
+        assertThrows(DataIntegrityViolationException.class, () -> invitations.saveAndFlush(duplicate));
+    }
     @Test void invalidExpiredInvitationsAndInactiveLoginAreRejected() throws Exception {
         assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration("invalid", PASSWORD), null).getStatusCode().value());
-        String token = invitation(UUID.randomUUID()+"@university.test", Role.STUDENT, null, null, Instant.now().minusSeconds(1));
+        String token = invitation(UUID.randomUUID()+"@uom.lk", Role.STUDENT, null, null, Instant.now().minusSeconds(1));
         assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null).getStatusCode().value());
         User inactive = account(Role.STUDENT); inactive.setActivated(false); users.saveAndFlush(inactive);
         assertEquals(401, post("/api/v1/auth/login", Map.of("email", inactive.getEmail(), "password", PASSWORD), null).getStatusCode().value());
-        var absent = post("/api/v1/auth/login", Map.of("email", "absent@university.test", "password", PASSWORD), null);
+        var absent = post("/api/v1/auth/login", Map.of("email", "absent@uom.lk", "password", PASSWORD), null);
         assertEquals(401, absent.getStatusCode().value());
         assertEquals("Invalid email or password", json.readTree(absent.getBody()).get("message").asText());
     }
@@ -167,9 +185,9 @@ class AuthWorkflowIntegrationTest {
         String fixturePath = System.getenv("IAM_TEST_FIXTURE_PATH");
         if (fixturePath != null) {
             User admin = account(Role.SYSTEM_ADMIN);
-            String email = UUID.randomUUID()+"@university.test";
+            String email = UUID.randomUUID()+"@uom.lk";
             String token = invitation(email, Role.STUDENT, null, null, Instant.now().plusSeconds(3600));
-            String browserEmail = UUID.randomUUID()+"@university.test";
+            String browserEmail = UUID.randomUUID()+"@uom.lk";
             String browserToken = invitation(browserEmail, Role.STUDENT, null, null, Instant.now().plusSeconds(3600));
             Files.writeString(Path.of(fixturePath), json.writeValueAsString(Map.of(
                     "secret", KEY, "tokens", tokens, "email", admin.getEmail(), "password", PASSWORD,

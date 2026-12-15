@@ -70,7 +70,7 @@ try {
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         const context = await browser.newContext({ viewport }); const page = await context.newPage();
         await page.goto(origin + '/admin/academic'); await page.waitForURL('**/auth/login');
-        await page.getByPlaceholder('email@university.edu').fill(fixture.email);
+        await page.getByPlaceholder('name@uom.lk').fill(fixture.email);
         await page.locator('input[type=password]').fill(fixture.password);
         await page.getByRole('button', { name: 'Sign In', exact: true }).click();
         await page.waitForURL('**/admin/academic');
@@ -92,7 +92,7 @@ try {
       await page.getByRole('button', { name: 'Activate Account', exact: true }).click();
       await page.waitForURL('**/auth/login?activated=true');
       assert(!(await context.cookies()).some(cookie => cookie.name === 'campuscore_token'));
-      await page.getByPlaceholder('email@university.edu').fill(fixture.browserEmail);
+      await page.getByPlaceholder('name@uom.lk').fill(fixture.browserEmail);
       await page.locator('input[type=password]').fill(fixture.password);
       await page.getByRole('button', { name: 'Sign In', exact: true }).click();
       await page.waitForURL('**/dashboard'); await context.close();

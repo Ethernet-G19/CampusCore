@@ -176,14 +176,14 @@ export const initialInvitations: FacultyInvitation[] = [
   {
     id: "inv-1",
     facultyName: "Engineering",
-    inviteeEmail: "head@eng.cc.edu",
+    inviteeEmail: "head@uom.lk",
     sentDate: "19 Oct 2026",
     status: "Pending",
   },
   {
     id: "inv-2",
     facultyName: "Architecture",
-    inviteeEmail: "admin@arch.cc.edu",
+    inviteeEmail: "admin@mrt.ac.lk",
     sentDate: "15 Oct 2026",
     status: "Activated",
   },

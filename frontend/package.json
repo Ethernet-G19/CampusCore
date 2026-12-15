@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --test tests/academic.test.mjs tests/auth.test.mjs tests/notice-context.test.mjs tests/notice.test.mjs tests/onboarding.test.mjs",
+    "test:ui": "node --test tests/notice-ui.test.mjs"
   },
   "dependencies": {
     "jose": "^6.2.13",

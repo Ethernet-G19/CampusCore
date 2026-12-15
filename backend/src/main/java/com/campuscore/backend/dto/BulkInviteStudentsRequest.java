@@ -16,7 +16,7 @@ public class BulkInviteStudentsRequest {
     private UUID batchId;
 
     @NotEmpty(message = "At least one student email is required")
-    @Size(max = 100, message = "A maximum of 100 student emails can be invited per request")
+    @Size(max = 50, message = "A maximum of 50 student emails can be invited per request")
     private List<String> emails;
 
     public BulkInviteStudentsRequest() {

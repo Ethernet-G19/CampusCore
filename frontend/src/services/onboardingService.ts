@@ -1,4 +1,4 @@
-import { ApiError } from './apiError';
+import { ApiError } from './api';
 import { authenticatedFetch } from './authenticatedFetch';
 import {
   isUuid,
@@ -48,7 +48,7 @@ export async function getOnboardingContext(): Promise<OnboardingContext> {
 export async function bulkInviteStudents(payload: BulkInvitePayload): Promise<BulkInviteResponse> {
   const validated = parseBulkInvitePayload(payload);
   if (!validated) {
-    throw new ApiError(400, 'Bad Request', 'Choose a faculty, batch, and between 1 and 100 email entries.');
+    throw new ApiError(400, 'Bad Request', 'Choose a faculty, batch, and between 1 and 50 email entries.');
   }
   const data = await sendProxyJson('/api/admin/onboarding/bulk-invite', {
     method: 'POST',

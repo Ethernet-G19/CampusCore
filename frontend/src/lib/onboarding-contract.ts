@@ -58,7 +58,7 @@ export function parseBulkInvitePayload(value: unknown): BulkInvitePayload | null
   const keys = Object.keys(value);
   if (keys.some((key) => !['facultyId', 'batchId', 'emails'].includes(key))) return null;
   if (!isUuid(value.facultyId) || !isUuid(value.batchId)) return null;
-  if (!Array.isArray(value.emails) || value.emails.length === 0 || value.emails.length > 100) return null;
+  if (!Array.isArray(value.emails) || value.emails.length === 0 || value.emails.length > 50) return null;
   const emails: string[] = [];
   for (const item of value.emails) {
     if (typeof item !== 'string' || item.length > 320) return null;

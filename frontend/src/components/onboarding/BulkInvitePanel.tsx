@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { ApiError } from '@/services/apiError';
+import { ApiError } from '@/services/api';
 import { bulkInviteStudents } from '@/services/onboardingService';
 import { parseBulkEmailText } from '@/lib/onboarding-contract';
 import type {
@@ -107,8 +107,8 @@ export default function BulkInvitePanel({ context, onInvitesCompleted }: BulkInv
       setError('Enter or upload at least one university email address.');
       return;
     }
-    if (parsedEntries.length > 100) {
-      setError('A maximum of 100 email entries can be submitted per bulk request.');
+    if (parsedEntries.length > 50) {
+      setError('A maximum of 50 email entries can be submitted per bulk request.');
       return;
     }
 
@@ -144,7 +144,7 @@ export default function BulkInvitePanel({ context, onInvitesCompleted }: BulkInv
           <div>
             <h2 className="text-lg font-bold text-[#172D49]">Bulk Student Onboarding</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Send 48-hour single-use magic-link invitations to students in a target batch. Up to 100 emails per batch.
+              Send 48-hour single-use magic-link invitations to students in a target batch. Up to 50 emails per request.
             </p>
           </div>
           <span className="rounded-full bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-800">

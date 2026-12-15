@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError } from '@/services/apiError';
+import { ApiError } from '@/services/api';
 import { demoteFromSubRep, getRoster, promoteToSubRep } from '@/services/onboardingService';
 import type {
   ActivationStatus,

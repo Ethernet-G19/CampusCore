@@ -49,9 +49,9 @@ key in DevTools > Application > Local Storage and refresh to reset the dataset.
 Delete linked batches before degrees and linked degrees before faculties; no cascade.
 
 For live mode, remove the variable or set it to false, restart/rebuild, and run
-Spring Boot. NEXT_PUBLIC_API_URL optionally sets the API URL (default:
-http://localhost:8080/api/v1). API failures never become successful mock operations.
-The dashboard banner identifies mock mode.
+Spring Boot. Academic requests use the same-origin `/api/academic` proxy, which
+forwards authenticated requests to the backend. API failures never become
+successful mock operations. The dashboard banner identifies mock mode.
 
 Browser checklist: navigate academic tabs; create/edit each entity; check required
 fields, name lengths, duplicate names and four-digit years; inspect submission
@@ -79,21 +79,27 @@ the redemption endpoint, never treated as a login token. Successful activation
 clears it and redirects to sign-in. Cookies use Secure in production; serve the
 production application over HTTPS.
 
-Run the focused regression tests from `frontend`:
+Run the frontend regression tests from `frontend`:
 
 ```sh
-node --test tests/auth.test.mjs
+npm test
 npm run lint
 npm run build
 ```
+
+The test script runs the academic, authentication, notice, and onboarding suites.
+For the production-browser noticeboard checks, build first and run
+`npm run test:ui`; set `PLAYWRIGHT_MODULE` to an installed Playwright Core module
+if it is not available in Node's module resolution path.
 
 The tests execute frontend handlers and middleware with mocked backend responses;
 they do not validate backend password storage, account creation, or mail delivery.
 Real sign-in requires the backend login endpoint to be available. Refresh is implemented server-side through `/api/auth/refresh` and automatically
 when protected navigation has an expired access cookie. Cookies use the exact
 access and refresh expirations returned by Spring Boot. Logout revokes the current
-refresh token before clearing cookies. Live academic API authentication remains
-separate integration work.
+refresh token before clearing cookies. Academic API requests also pass through
+server-side routes that verify the same HttpOnly session before forwarding
+requests to Spring Boot.
 
 
 Backend registration accepts firstName, lastName, and an 8-character-minimum

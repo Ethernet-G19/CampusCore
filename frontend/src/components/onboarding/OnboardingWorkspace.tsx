@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import LogoutButton from '@/components/layout/LogoutButton';
-import { ApiError } from '@/services/apiError';
+import { ApiError } from '@/services/api';
 import { getOnboardingContext } from '@/services/onboardingService';
 import type { OnboardingContext } from '@/types/onboarding';
 import BulkInvitePanel from './BulkInvitePanel';

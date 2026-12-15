@@ -11,17 +11,14 @@ public class MagicLinkProperties {
 
     public static final List<String> DEFAULT_ALLOWED_EMAIL_DOMAINS = List.of(
             "uom.lk",
-            "mrt.ac.lk",
-            "university.edu",
-            "campus.edu",
-            "university.test"
+            "mrt.ac.lk"
     );
 
     private String baseUrl;
     private List<String> allowedEmailDomains = DEFAULT_ALLOWED_EMAIL_DOMAINS;
     private int rateLimitMaxInvitations = 50;
     private long rateLimitWindowSeconds = 60L;
-    private int maxBulkBatchSize = 100;
+    private int maxBulkBatchSize = 50;
 
     public String getBaseUrl() { return baseUrl; }
 

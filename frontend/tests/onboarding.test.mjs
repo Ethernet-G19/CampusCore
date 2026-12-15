@@ -177,6 +177,10 @@ test('bulk invite proxy enforces same-origin, role RBAC, strict schema, and forw
   assert.equal((await route.POST(makeReq(null, validPayload))).status, 401);
   assert.equal((await route.POST(makeReq(await credential('STUDENT'), validPayload))).status, 403);
   assert.equal((await route.POST(makeReq(await credential('SUB_REP'), validPayload))).status, 403);
+  assert.equal((await route.POST(makeReq(await credential('MAIN_REP'), {
+    ...validPayload,
+    emails: Array.from({ length: 51 }, (_, index) => `student${index}@uom.lk`),
+  }))).status, 400);
   assert.equal(
     (await route.POST(makeReq(await credential('MAIN_REP'), validPayload, { Origin: 'https://evil.test' }))).status,
     403
@@ -187,6 +191,7 @@ test('bulk invite proxy enforces same-origin, role RBAC, strict schema, and forw
   );
 
   const repToken = await credential('MAIN_REP');
+  assert.equal(route.maxDuration, 120);
   globalThis.fetch = async () =>
     Response.json({ message: 'Rate limit exceeded' }, { status: 429 });
   assert.equal((await route.POST(makeReq(repToken, validPayload))).status, 429);

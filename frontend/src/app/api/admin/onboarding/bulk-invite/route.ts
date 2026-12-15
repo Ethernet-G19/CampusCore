@@ -9,6 +9,7 @@ import {
 import { parseBulkInvitePayload, parseBulkInviteResponse } from '@/lib/onboarding-contract';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
 
 const ALLOWED_ROLES = ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP'] as const;
 
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
     return jsonError(
       400,
       'Bad Request',
-      'Provide a valid faculty, batch, and between 1 and 100 student email entries'
+      'Provide a valid faculty, batch, and between 1 and 50 student email entries'
     );
   }
 
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
         method: 'POST',
         cache: 'no-store',
         redirect: 'manual',
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(120000),
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',

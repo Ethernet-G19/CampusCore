@@ -12,6 +12,7 @@ import com.campuscore.backend.entity.MagicLinkToken;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.InvalidOperationException;
+import com.campuscore.backend.exception.DuplicateResourceException;
 import com.campuscore.backend.exception.RateLimitExceededException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
 import com.campuscore.backend.repository.BatchRepository;
@@ -23,6 +24,7 @@ import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -253,6 +255,18 @@ public class MagicLinkService {
                         BulkInviteItemStatus.SENT,
                         "Onboarding invitation sent."
                 ));
+            } catch (DuplicateResourceException | DataIntegrityViolationException ex) {
+                if (!magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(
+                        normalizedEmail, Instant.now())) {
+                    throw ex;
+                }
+                skippedCount++;
+                results.add(new BulkInviteResultItemDto(
+                        rowNumber,
+                        normalizedEmail,
+                        BulkInviteItemStatus.SKIPPED_PENDING_INVITATION,
+                        "An active pending invitation already exists for this email."
+                ));
             } catch (MailException | IllegalStateException ex) {
                 if (persistedToken != null) {
                     magicLinkTokenRepository.delete(persistedToken);
@@ -322,8 +336,8 @@ public class MagicLinkService {
     }
 
     private int resolveMaxBulkBatchSize() {
-        int configured = magicLinkProperties != null ? magicLinkProperties.getMaxBulkBatchSize() : 100;
-        return configured > 0 ? configured : 100;
+        int configured = magicLinkProperties != null ? magicLinkProperties.getMaxBulkBatchSize() : 50;
+        return configured > 0 ? configured : 50;
     }
 
     private User loadActor(String email) {
@@ -374,6 +388,11 @@ public class MagicLinkService {
     private MagicLinkToken createToken(String email, Role role, Faculty faculty, Batch batch) {
         String rawToken = UUID.randomUUID().toString();
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        Instant now = Instant.now();
+        magicLinkTokenRepository.markExpiredInvitationsUsed(normalizedEmail, now);
+        if (magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(normalizedEmail, now)) {
+            throw new DuplicateResourceException("An active pending invitation already exists for this email.");
+        }
 
         MagicLinkToken token = new MagicLinkToken();
         token.setTokenHash(SecurityUtils.hashToken(rawToken));

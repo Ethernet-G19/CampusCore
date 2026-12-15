@@ -115,7 +115,7 @@ async function open(actor) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); contexts.push(context);
   const page = await context.newPage(); actor.page = page; actor.context = context;
   await page.goto(`${origin}/auth/login`);
-  await page.getByPlaceholder('email@university.edu').fill(actor.email);
+  await page.getByPlaceholder('name@uom.lk').fill(actor.email);
   await page.locator('input[type=password]').fill(actor.password);
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await page.waitForURL(actor.role === 'SYSTEM_ADMIN' ? '**/admin/academic' : '**/dashboard');

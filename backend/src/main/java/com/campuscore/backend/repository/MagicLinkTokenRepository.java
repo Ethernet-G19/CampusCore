@@ -5,9 +5,11 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -24,6 +26,12 @@ public interface MagicLinkTokenRepository extends JpaRepository<MagicLinkToken, 
     Optional<MagicLinkToken> findForRedemptionByTokenHash(@Param("tokenHash") String tokenHash);
 
     boolean existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(String email, Instant now);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE MagicLinkToken t SET t.isUsed = true "
+            + "WHERE LOWER(t.email) = LOWER(:email) AND t.isUsed = false AND t.expiresAt <= :now")
+    int markExpiredInvitationsUsed(@Param("email") String email, @Param("now") Instant now);
 
     @EntityGraph(attributePaths = {"faculty", "batch", "batch.degree", "batch.degree.faculty"})
     List<MagicLinkToken> findByIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(Instant now);
