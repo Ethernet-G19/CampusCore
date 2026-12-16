@@ -1,17 +1,13 @@
 import type { PollResultsDto } from '@/types/notice';
 import { parsePollResults } from '@/lib/poll-contract';
 import { ApiError } from './api';
-import { send, refreshOnce } from './refresh-client';
+import { requestWithRefresh } from './refresh-client';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 
 async function pollRequest(url: string, options: RequestInit): Promise<PollResultsDto> {
-  let response = await send(url, options);
-  if (response.status === 401) {
-    await refreshOnce();
-    response = await send(url, options); // retry once only
-  }
+  const response = await requestWithRefresh(url, options);
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const error = data && typeof data === 'object' ? data as Record<string, unknown> : {};

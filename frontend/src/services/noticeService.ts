@@ -3,17 +3,12 @@ import { isNoticeCategory, parseNoticeList, parseNoticeRequest, parseNoticeRespo
 import { ApiError } from './api';
 import type { NoticeContext, NoticeDegree } from '@/types/notice-context';
 import { parseNoticeContext, parseNoticeDegrees } from '@/lib/notice-context';
-import { send, refreshOnce } from './refresh-client';
+import { requestWithRefresh } from './refresh-client';
 
 
 
 async function noticeRequest(url: string, options: RequestInit): Promise<unknown> {
-  let response = await send(url, options);
-  if (response.status === 401) {
-    await refreshOnce();
-    // Retry once only. A 403 is never refreshed or retried, and Spring remains the permission authority.
-    response = await send(url, options);
-  }
+  const response = await requestWithRefresh(url, options);
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const error = data && typeof data === 'object' ? data as Record<string, unknown> : {};
