@@ -19,6 +19,8 @@ const database = process.env.NOTICEBOARD_LIVE_DB || 'campuscore_noticeboard_live
 assert.match(database, /^campuscore_noticeboard_live(?:_[a-z0-9]+)?_test$/, 'Use a dedicated Noticeboard live-test database');
 const pgBin = process.env.NOTICEBOARD_PG_BIN || '/Applications/Postgres.app/Contents/Versions/latest/bin';
 const dbUser = process.env.NOTICEBOARD_PG_USER || process.env.USER;
+const pgPort = process.env.NOTICEBOARD_PG_PORT || '5432';
+assert.match(pgPort, /^\d+$/, 'Use a numeric local PostgreSQL port');
 assert.match(dbUser || '', /^[a-zA-Z_][a-zA-Z0-9_]*$/);
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
@@ -42,7 +44,7 @@ const redact = (value) => {
   return text.replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED JWT]');
 };
 function sql(statement, db = database) {
-  const response = spawnSync(path.join(pgBin, 'psql'), ['-X', '-w', '-h', '127.0.0.1', '-p', '5432',
+  const response = spawnSync(path.join(pgBin, 'psql'), ['-X', '-w', '-h', '127.0.0.1', '-p', pgPort,
     '-U', dbUser, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1'], {
     env: { ...baseEnv, PGPASSWORD: '', PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
   });
@@ -159,7 +161,7 @@ try {
     'Database already exists: STOP and inspect it; choose a new unused name for another run');
   assert.ok(sql("SELECT count(*) FROM pg_hba_file_rules WHERE type='host' AND address='127.0.0.1' AND auth_method='trust';", 'postgres') !== '0',
     'This runner requires the locally verified passwordless role; never invent a password');
-  const created = spawnSync(path.join(pgBin, 'createdb'), ['-w', '-h', '127.0.0.1', '-p', '5432', '-U', dbUser,
+  const created = spawnSync(path.join(pgBin, 'createdb'), ['-w', '-h', '127.0.0.1', '-p', pgPort, '-U', dbUser,
     '--template=template0', database], { env: { ...baseEnv, PGPASSWORD: '', PGCONNECT_TIMEOUT: '3' }, encoding: 'utf8' });
   assert.equal(created.status, 0, 'Creating the new isolated database must succeed');
   assert.equal(sql("SELECT count(*) FROM information_schema.tables WHERE table_schema='public';"), '0');
@@ -192,7 +194,7 @@ try {
     '--server.address=127.0.0.1', `--server.port=${backendPort}`,
     '--spring.jpa.hibernate.ddl-auto=validate', '--spring.flyway.clean-disabled=true',
     '--spring.flyway.validate-on-migrate=true', '--spring.flyway.baseline-on-migrate=false', '--spring.flyway.target=5'], {
-    cwd: path.join(root, 'backend'), env: { ...baseEnv, DB_URL: `jdbc:postgresql://127.0.0.1:5432/${database}`,
+    cwd: path.join(root, 'backend'), env: { ...baseEnv, DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`,
       DB_USERNAME: dbUser, DB_PASSWORD: '', JWT_SECRET_KEY: key, JWT_EXPIRATION: '20000',
       MAIL_HOST: '127.0.0.1', MAIL_PORT: String(smtp.address().port), MAIL_USERNAME: 'ticket5@noticeboard.test',
       MAIL_PASSWORD: '', MAIL_SMTP_AUTH: 'false', MAIL_STARTTLS_ENABLE: 'false', MAIL_STARTTLS_REQUIRED: 'false', MAGIC_LINK_BASE_URL: origin },
@@ -327,7 +329,7 @@ try {
     const link = admin.page.getByRole('link', { name: 'Noticeboard', exact: true });
     assert.equal(await link.count(), 1, 'Academic administration must offer a Noticeboard link');
     await link.click(); await admin.page.waitForURL('**/dashboard/notices');
-    await admin.page.getByRole('link', { name: 'Academic management', exact: true }).click();
+    await admin.page.getByRole('link', { name: 'Academic administration', exact: true }).click();
     await admin.page.waitForURL('**/admin/academic');
     await admin.page.setViewportSize({ width: 375, height: 900 });
     await admin.page.getByRole('button', { name: 'Open navigation menu', exact: true }).click();
