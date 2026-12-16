@@ -1,5 +1,6 @@
 package com.campuscore.backend.controller;
 
+import com.campuscore.backend.dto.CalendarContextDto;
 import com.campuscore.backend.dto.CalendarEventRequestDto;
 import com.campuscore.backend.dto.CalendarEventResponseDto;
 import com.campuscore.backend.service.CalendarService;
@@ -22,7 +23,7 @@ import java.util.List;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/v1/calendar/events")
+@RequestMapping("/api/v1/calendar")
 public class CalendarController {
 
     private final CalendarService calendarService;
@@ -31,7 +32,12 @@ public class CalendarController {
         this.calendarService = calendarService;
     }
 
-    @GetMapping
+    @GetMapping("/context")
+    public ResponseEntity<CalendarContextDto> getContext(Authentication authentication) {
+        return ResponseEntity.ok(calendarService.getCalendarContext(authentication.getName()));
+    }
+
+    @GetMapping("/events")
     public ResponseEntity<List<CalendarEventResponseDto>> getEvents(
             @RequestParam Instant from,
             @RequestParam Instant to,
@@ -40,7 +46,7 @@ public class CalendarController {
         return ResponseEntity.ok(calendarService.getEvents(from, to, authentication.getName()));
     }
 
-    @PostMapping
+    @PostMapping("/events")
     public ResponseEntity<CalendarEventResponseDto> createEvent(
             @Valid @RequestBody CalendarEventRequestDto request,
             Authentication authentication
@@ -49,7 +55,7 @@ public class CalendarController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
-    @PutMapping("/{id}")
+    @PutMapping("/events/{id}")
     public ResponseEntity<CalendarEventResponseDto> updateEvent(
             @PathVariable UUID id,
             @Valid @RequestBody CalendarEventRequestDto request,
@@ -58,7 +64,7 @@ public class CalendarController {
         return ResponseEntity.ok(calendarService.updateEvent(id, request, authentication.getName()));
     }
 
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/events/{id}")
     public ResponseEntity<Void> deleteEvent(
             @PathVariable UUID id,
             Authentication authentication

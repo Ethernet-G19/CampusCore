@@ -24,6 +24,16 @@ public interface UserBusySlotRepository extends JpaRepository<UserBusySlot, UUID
     long countActiveParticipantsInBatch(@Param("batchId") UUID batchId);
 
     @Query("""
+            SELECT COUNT(DISTINCT s.user.id)
+            FROM UserBusySlot s
+            JOIN s.user u
+            WHERE u.batch.id = :batchId
+              AND u.isActivated = true
+              AND s.isActive = true
+            """)
+    long countActiveContributorsInBatch(@Param("batchId") UUID batchId);
+
+    @Query("""
             SELECT s FROM UserBusySlot s
             JOIN FETCH s.user u
             WHERE u.batch.id = :batchId

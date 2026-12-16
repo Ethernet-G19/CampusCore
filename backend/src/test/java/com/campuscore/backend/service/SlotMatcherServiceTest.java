@@ -83,6 +83,7 @@ class SlotMatcherServiceTest {
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
         when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(4L);
+        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(4L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -191,5 +192,74 @@ class SlotMatcherServiceTest {
         SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
         assertEquals(2L, res.participantCount());
         assertEquals(0, res.freeSlots().size());
+    }
+
+    @Test
+    void searchFreeSlots_whenSparseContributors_suppressesResultsForPrivacy() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(10L);
+        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(1L);
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
+        req.setTo(Instant.parse("2026-11-20T07:30:00Z"));
+        req.setMinDurationMinutes(30);
+
+        SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(10L, res.participantCount());
+        assertEquals(0, res.freeSlots().size());
+    }
+
+    @Test
+    void searchFreeSlots_crossTimezoneWeeklyRecurrenceAcrossMidnight() {
+        // Window: Saturday Nov 21, 2026 00:00 to 06:00 Asia/Colombo (Friday Nov 20 18:30 to Saturday Nov 21 00:30 UTC)
+        // In America/New_York (EST, UTC-5), Friday Nov 20 13:30 to 19:30 -> dayOfWeek = 5 (Friday)
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(5L);
+        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(5L);
+        when(calendarEventRepository.findEventsAffectingBatchInRange(
+                any(Instant.class), any(Instant.class), any(), any(), any()))
+                .thenReturn(List.of());
+
+        UserBusySlot nySlot = new UserBusySlot();
+        nySlot.setId(UUID.randomUUID());
+        nySlot.setUser(actor);
+        nySlot.setDayOfWeek((short) 5); // Friday in America/New_York
+        nySlot.setStartTime(LocalTime.of(14, 0)); // 19:00 UTC = 00:30 Asia/Colombo (Saturday)
+        nySlot.setEndTime(LocalTime.of(16, 0));   // 21:00 UTC = 02:30 Asia/Colombo (Saturday)
+        nySlot.setZoneId("America/New_York");
+        nySlot.setActive(true);
+
+        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId())).thenReturn(List.of(nySlot));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T18:30:00Z"));
+        req.setTo(Instant.parse("2026-11-21T00:30:00Z"));
+        req.setMinDurationMinutes(30);
+        req.setZoneId("Asia/Colombo");
+
+        SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(2, res.freeSlots().size());
+        assertEquals(Instant.parse("2026-11-20T18:30:00Z"), res.freeSlots().get(0).startTime());
+        assertEquals(Instant.parse("2026-11-20T19:00:00Z"), res.freeSlots().get(0).endTime());
+        assertEquals(Instant.parse("2026-11-20T21:00:00Z"), res.freeSlots().get(1).startTime());
+        assertEquals(Instant.parse("2026-11-21T00:30:00Z"), res.freeSlots().get(1).endTime());
+    }
+
+    @Test
+    void searchFreeSlots_invalidTimezone_throwsCalendarValidationException() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
+        req.setTo(Instant.parse("2026-11-20T07:30:00Z"));
+        req.setMinDurationMinutes(30);
+        req.setZoneId("+99:00");
+
+        assertThrows(CalendarValidationException.class,
+                () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));
     }
 }

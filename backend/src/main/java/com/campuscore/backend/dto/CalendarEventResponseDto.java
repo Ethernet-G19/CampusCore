@@ -22,11 +22,14 @@ public record CalendarEventResponseDto(
         Instant startTime,
         Instant endTime,
         String timezone,
-        UUID createdById,
-        String createdByEmail,
+        boolean canModify,
         Instant createdAt
 ) {
     public static CalendarEventResponseDto fromEntity(CalendarEvent event) {
+        return fromEntity(event, false);
+    }
+
+    public static CalendarEventResponseDto fromEntity(CalendarEvent event, boolean canModify) {
         return new CalendarEventResponseDto(
                 event.getId(),
                 event.getTitle(),
@@ -42,8 +45,7 @@ public record CalendarEventResponseDto(
                 event.getStartTime(),
                 event.getEndTime(),
                 event.getTimezone(),
-                event.getCreatedBy() != null ? event.getCreatedBy().getId() : null,
-                event.getCreatedBy() != null ? event.getCreatedBy().getEmail() : null,
+                canModify,
                 event.getCreatedAt()
         );
     }

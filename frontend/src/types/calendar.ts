@@ -16,9 +16,43 @@ export interface CalendarEventResponseDto {
   startTime: string;
   endTime: string;
   timezone: string;
-  createdById: string | null;
-  createdByEmail: string | null;
+  canModify: boolean;
   createdAt: string;
+}
+
+export interface CalendarContextOptionDto {
+  id: string;
+  name: string;
+}
+
+export interface CalendarDegreeOptionDto {
+  id: string;
+  name: string;
+  facultyId: string;
+}
+
+export interface CalendarBatchOptionDto {
+  id: string;
+  name: string;
+  year: string;
+  degreeId: string;
+  facultyId: string;
+}
+
+export interface CalendarContextDto {
+  displayName: string;
+  role: 'SYSTEM_ADMIN' | 'FACULTY_ADMIN' | 'MAIN_REP' | 'SUB_REP' | 'STUDENT';
+  canCreateEvents: boolean;
+  allowedScopes: EventScope[];
+  facultyId: string | null;
+  facultyName: string | null;
+  degreeId: string | null;
+  degreeName: string | null;
+  batchId: string | null;
+  batchName: string | null;
+  faculties: CalendarContextOptionDto[];
+  degrees: CalendarDegreeOptionDto[];
+  batches: CalendarBatchOptionDto[];
 }
 
 export interface CalendarEventRequestDto {

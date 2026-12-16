@@ -1,14 +1,23 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   createCalendarEvent,
   deleteCalendarEvent,
+  getCalendarContext,
   getCalendarEvents,
+  updateCalendarEvent,
 } from '@/services/calendarService';
 import { ApiError } from '@/services/api';
+import {
+  eachZonedDayKeyInRange,
+  utcIsoToZonedLocal,
+  zonedDateKey,
+  zonedLocalToUtcIso,
+} from '@/lib/timezone';
 import type {
+  CalendarContextDto,
   CalendarEventResponseDto,
   EventScope,
   EventType,
@@ -129,9 +138,12 @@ export default function AcademicCalendarView() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [calendarContext, setCalendarContext] = useState<CalendarContextDto | null>(null);
+  const requestSeqRef = useRef<number>(0);
 
-  // Event creation modal state
+  // Event creation / editing modal state
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const [editingEvent, setEditingEvent] = useState<CalendarEventResponseDto | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [title, setTitle] = useState<string>('');
@@ -154,26 +166,91 @@ export default function AcademicCalendarView() {
   const [timezone, setTimezone] = useState<string>(DEFAULT_ZONE);
 
   const loadEvents = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
       const { from, to } = getFetchRange(anchorDate, viewMode);
       const data = await getCalendarEvents(from, to);
+      if (seq !== requestSeqRef.current) return;
       setEvents(data);
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
       } else {
         setErrorMsg('Unable to load calendar events.');
       }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [anchorDate, viewMode]);
 
   useEffect(() => {
     void loadEvents();
   }, [loadEvents]);
+
+  useEffect(() => {
+    let active = true;
+    getCalendarContext()
+      .then((ctx) => {
+        if (!active) return;
+        setCalendarContext(ctx);
+        if (ctx.allowedScopes.length > 0) {
+          setScope((prev) =>
+            ctx.allowedScopes.includes(prev) ? prev : ctx.allowedScopes[ctx.allowedScopes.length - 1]
+          );
+        }
+        if (ctx.facultyId) setFacultyId(ctx.facultyId);
+        if (ctx.degreeId) setDegreeId(ctx.degreeId);
+        if (ctx.batchId) setBatchId(ctx.batchId);
+      })
+      .catch(() => {
+        // Fail closed: controls stay hidden if context cannot be loaded
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const openCreateModal = () => {
+    setEditingEvent(null);
+    setFormError(null);
+    setTitle('');
+    setDescription('');
+    setEventType('EVENT');
+    const defaultScope =
+      calendarContext?.allowedScopes[calendarContext.allowedScopes.length - 1] ?? 'BATCH';
+    setScope(defaultScope);
+    setFacultyId(calendarContext?.facultyId ?? calendarContext?.faculties[0]?.id ?? '');
+    setDegreeId(calendarContext?.degreeId ?? calendarContext?.degrees[0]?.id ?? '');
+    setBatchId(calendarContext?.batchId ?? calendarContext?.batches[0]?.id ?? '');
+    const tz = DEFAULT_ZONE;
+    setTimezone(tz);
+    const dayPrefix = selectedDayKey || zonedDateKey(new Date(), tz);
+    setStartLocal(`${dayPrefix}T10:00`);
+    setEndLocal(`${dayPrefix}T11:00`);
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (ev: CalendarEventResponseDto) => {
+    setEditingEvent(ev);
+    setFormError(null);
+    setTitle(ev.title);
+    setDescription(ev.description ?? '');
+    setEventType(ev.eventType);
+    setScope(ev.scope);
+    setFacultyId(ev.facultyId ?? calendarContext?.facultyId ?? '');
+    setDegreeId(ev.degreeId ?? calendarContext?.degreeId ?? '');
+    setBatchId(ev.batchId ?? calendarContext?.batchId ?? '');
+    const tz = ev.timezone || DEFAULT_ZONE;
+    setTimezone(tz);
+    setStartLocal(utcIsoToZonedLocal(ev.startTime, tz));
+    setEndLocal(utcIsoToZonedLocal(ev.endTime, tz));
+    setIsModalOpen(true);
+  };
 
   const handleNavigate = (direction: 'PREV' | 'TODAY' | 'NEXT') => {
     setStatusMsg(null);
@@ -185,10 +262,11 @@ export default function AcademicCalendarView() {
     }
     const delta = direction === 'NEXT' ? 1 : -1;
     setAnchorDate((prev) => {
-      const next = new Date(prev);
       if (viewMode === 'MONTH') {
-        next.setMonth(prev.getMonth() + delta);
-      } else if (viewMode === 'WEEK') {
+        return new Date(prev.getFullYear(), prev.getMonth() + delta, 1);
+      }
+      const next = new Date(prev);
+      if (viewMode === 'WEEK') {
         next.setDate(prev.getDate() + delta * 7);
       } else {
         next.setDate(prev.getDate() + delta * 14);
@@ -197,49 +275,57 @@ export default function AcademicCalendarView() {
     });
   };
 
-  const handleCreateEvent = async (e: React.FormEvent) => {
+  const handleSubmitEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
     setStatusMsg(null);
 
-    const parsedStart = new Date(startLocal);
-    const parsedEnd = new Date(endLocal);
-    if (Number.isNaN(parsedStart.getTime()) || Number.isNaN(parsedEnd.getTime())) {
-      setFormError('Please provide valid start and end date/times.');
+    const effectiveZone = timezone.trim() || DEFAULT_ZONE;
+    const startIso = zonedLocalToUtcIso(startLocal, effectiveZone);
+    const endIso = zonedLocalToUtcIso(endLocal, effectiveZone);
+    if (!startIso || !endIso) {
+      setFormError('Please provide valid start/end date/times and a valid timezone.');
       return;
     }
-    if (parsedEnd <= parsedStart) {
+    if (new Date(endIso) <= new Date(startIso)) {
       setFormError('End time must be after start time.');
       return;
     }
 
+    const payload = {
+      title: title.trim(),
+      description: description.trim() || undefined,
+      eventType,
+      scope,
+      facultyId:
+        scope === 'FACULTY' || scope === 'DEGREE' || scope === 'BATCH'
+          ? facultyId.trim() || undefined
+          : undefined,
+      degreeId:
+        scope === 'DEGREE' || scope === 'BATCH' ? degreeId.trim() || undefined : undefined,
+      batchId: scope === 'BATCH' ? batchId.trim() || undefined : undefined,
+      startTime: startIso,
+      endTime: endIso,
+      timezone: effectiveZone,
+    };
+
     setSubmitting(true);
     try {
-      await createCalendarEvent({
-        title: title.trim(),
-        description: description.trim() || undefined,
-        eventType,
-        scope,
-        facultyId: facultyId.trim() || undefined,
-        degreeId: degreeId.trim() || undefined,
-        batchId: batchId.trim() || undefined,
-        startTime: parsedStart.toISOString(),
-        endTime: parsedEnd.toISOString(),
-        timezone: timezone.trim() || DEFAULT_ZONE,
-      });
+      if (editingEvent) {
+        await updateCalendarEvent(editingEvent.id, payload);
+        setStatusMsg('Calendar event updated.');
+      } else {
+        await createCalendarEvent(payload);
+        setStatusMsg('Calendar event created.');
+      }
       setIsModalOpen(false);
-      setTitle('');
-      setDescription('');
-      setFacultyId('');
-      setDegreeId('');
-      setBatchId('');
-      setStatusMsg('Calendar event created.');
+      setEditingEvent(null);
       await loadEvents();
     } catch (err) {
       if (err instanceof ApiError) {
         setFormError(err.details?.length ? `${err.message}: ${err.details.join(', ')}` : err.message);
       } else {
-        setFormError('Failed to create event.');
+        setFormError(editingEvent ? 'Failed to update event.' : 'Failed to create event.');
       }
     } finally {
       setSubmitting(false);
@@ -265,10 +351,14 @@ export default function AcademicCalendarView() {
   const eventsByDay = useMemo(() => {
     const map = new Map<string, CalendarEventResponseDto[]>();
     for (const ev of events) {
-      const key = dateKey(new Date(ev.startTime));
-      const list = map.get(key) ?? [];
-      list.push(ev);
-      map.set(key, list);
+      const keys = eachZonedDayKeyInRange(ev.startTime, ev.endTime, ev.timezone || DEFAULT_ZONE);
+      for (const key of keys) {
+        const list = map.get(key) ?? [];
+        if (!list.some((existing) => existing.id === ev.id)) {
+          list.push(ev);
+        }
+        map.set(key, list);
+      }
     }
     return map;
   }, [events]);
@@ -378,16 +468,15 @@ export default function AcademicCalendarView() {
             >
               Free Slot Matcher
             </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setFormError(null);
-                setIsModalOpen(true);
-              }}
-              className="rounded-full bg-[#00798c] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#006373]"
-            >
-              + Add Event
-            </button>
+            {calendarContext?.canCreateEvents && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="rounded-full bg-[#00798c] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#006373]"
+              >
+                + Add Event
+              </button>
+            )}
           </div>
         </div>
 
@@ -532,23 +621,45 @@ export default function AcademicCalendarView() {
                             className="group flex items-center justify-between gap-1 rounded-md bg-white/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#006d77] ring-1 ring-[#cce5e2]"
                           >
                             <span className="truncate">{ev.title}</span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleDeleteEvent(ev.id);
-                              }}
-                              title="Delete event"
-                              className="hidden text-[#5c7277] hover:text-rose-600 group-hover:inline"
-                            >
-                              ×
-                            </button>
+                            {ev.canModify && (
+                              <span className="hidden items-center gap-1 group-hover:inline-flex">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditModal(ev);
+                                  }}
+                                  title="Edit event"
+                                  className="text-[#5c7277] hover:text-[#00798c]"
+                                >
+                                  ✎
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDeleteEvent(ev.id);
+                                  }}
+                                  title="Delete event"
+                                  className="text-[#5c7277] hover:text-rose-600"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            )}
                           </div>
                         ))}
                         {dayEvents.length > 2 && (
-                          <div className="text-[10px] font-medium text-[#00798c]">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDayKey(key);
+                            }}
+                            className="text-[10px] font-semibold text-[#00798c] underline-offset-2 hover:underline"
+                          >
                             +{dayEvents.length - 2} more
-                          </div>
+                          </button>
                         )}
                         {dayEvents.length > 0 && (
                           <span className="mt-1 inline-block h-1.5 w-1.5 rounded-full bg-[#38a3a5]" />
@@ -557,6 +668,67 @@ export default function AcademicCalendarView() {
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Selected Day Details Panel (surfaces all events including +N more) */}
+              <div className="mt-5 rounded-2xl border border-[#e3eceb] bg-[#f9fbfb] p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-[0.06em] text-[#00798c]">
+                    Events on {selectedDayKey}
+                  </h3>
+                  <span className="text-xs font-semibold text-[#64797e]">
+                    {(eventsByDay.get(selectedDayKey) ?? []).length} scheduled
+                  </span>
+                </div>
+                {(eventsByDay.get(selectedDayKey) ?? []).length === 0 ? (
+                  <p className="text-xs text-[#7c9095]">No events scheduled for this day.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {(eventsByDay.get(selectedDayKey) ?? []).map((ev) => {
+                      const badge = EVENT_TYPE_BADGES[ev.eventType];
+                      return (
+                        <div
+                          key={ev.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dce8e7] bg-white px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-[#0b252a]">{ev.title}</span>
+                              <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.classes}`}>
+                                {badge.label}
+                              </span>
+                              <span className="rounded border border-slate-200 bg-[#f7fafa] px-1.5 py-0.5 text-[10px] font-medium text-[#5c7277]">
+                                {SCOPE_LABELS[ev.scope]}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#00798c]">
+                              {formatTimeRange(ev.startTime, ev.endTime, ev.timezone)} ({ev.timezone})
+                            </div>
+                            {ev.description && <p className="text-[11px] text-[#5c7277]">{ev.description}</p>}
+                          </div>
+                          {ev.canModify && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(ev)}
+                                className="rounded-full border border-[#cce5e2] bg-[#e9f5f4] px-3 py-1 text-[11px] font-semibold text-[#00798c] transition hover:bg-[#d8eeec]"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteEvent(ev.id)}
+                                className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           ) : viewMode === 'WEEK' ? (
@@ -608,14 +780,26 @@ export default function AcademicCalendarView() {
                             >
                               <div className="flex items-start justify-between gap-1">
                                 <span className="font-semibold text-[#0b252a]">{ev.title}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteEvent(ev.id)}
-                                  className="font-semibold text-[#7c9095] hover:text-rose-600"
-                                  title="Delete event"
-                                >
-                                  ×
-                                </button>
+                                {ev.canModify && (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(ev)}
+                                      className="font-semibold text-[#7c9095] hover:text-[#00798c]"
+                                      title="Edit event"
+                                    >
+                                      ✎
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteEvent(ev.id)}
+                                      className="font-semibold text-[#7c9095] hover:text-rose-600"
+                                      title="Delete event"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                               <div className="mt-1 text-[11px] font-semibold text-[#00798c]">
                                 {formatTimeRange(ev.startTime, ev.endTime, ev.timezone)}
@@ -680,13 +864,24 @@ export default function AcademicCalendarView() {
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteEvent(ev.id)}
-                        className="rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
-                      >
-                        Delete
-                      </button>
+                      {ev.canModify && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(ev)}
+                            className="rounded-full border border-[#cce5e2] bg-[#e9f5f4] px-3.5 py-1.5 text-xs font-semibold text-[#00798c] transition hover:bg-[#d8eeec]"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteEvent(ev.id)}
+                            className="rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -729,7 +924,7 @@ export default function AcademicCalendarView() {
         </div>
       </div>
 
-      {/* Create Event Modal */}
+      {/* Create / Edit Event Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b252a]/35 p-4 backdrop-blur-[1px]">
           <div className="w-full max-w-lg rounded-[24px] border border-[#e3eceb] bg-white p-6 text-[#0b252a] shadow-xl">
@@ -738,11 +933,16 @@ export default function AcademicCalendarView() {
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#00798c]">
                   Academic Calendar
                 </p>
-                <h2 className="text-lg font-bold text-[#0b252a]">Create Calendar Event</h2>
+                <h2 className="text-lg font-bold text-[#0b252a]">
+                  {editingEvent ? 'Edit Calendar Event' : 'Create Calendar Event'}
+                </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingEvent(null);
+                }}
                 className="rounded-full bg-[#f3f7f7] px-2.5 py-1 text-sm font-semibold text-[#5c7277] transition hover:bg-[#e3f2f1] hover:text-[#00798c]"
               >
                 ✕
@@ -755,7 +955,7 @@ export default function AcademicCalendarView() {
               </div>
             )}
 
-            <form onSubmit={(e) => void handleCreateEvent(e)} className="space-y-4">
+            <form onSubmit={(e) => void handleSubmitEvent(e)} className="space-y-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#16383e]">Title *</label>
                 <input
@@ -793,10 +993,11 @@ export default function AcademicCalendarView() {
                     onChange={(e) => setScope(e.target.value as EventScope)}
                     className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-sm text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
                   >
-                    <option value="BATCH">Batch</option>
-                    <option value="DEGREE">Degree</option>
-                    <option value="FACULTY">Faculty</option>
-                    <option value="GENERAL">General</option>
+                    {(calendarContext?.allowedScopes ?? ['BATCH']).map((allowed) => (
+                      <option key={allowed} value={allowed}>
+                        {SCOPE_LABELS[allowed]}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -805,42 +1006,72 @@ export default function AcademicCalendarView() {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#16383e]">
-                      Faculty ID
+                      Faculty
                     </label>
-                    <input
-                      type="text"
+                    <select
                       value={facultyId}
-                      onChange={(e) => setFacultyId(e.target.value)}
-                      placeholder="UUID (optional)"
-                      className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1.5 text-xs text-[#0b252a] placeholder:text-[#8b9fa4] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
-                    />
+                      onChange={(e) => {
+                        const nextFacultyId = e.target.value;
+                        setFacultyId(nextFacultyId);
+                        const matchingDegree = calendarContext?.degrees.find((d) => d.facultyId === nextFacultyId);
+                        setDegreeId(matchingDegree?.id ?? '');
+                        const matchingBatch = calendarContext?.batches.find(
+                          (b) => b.facultyId === nextFacultyId && b.degreeId === (matchingDegree?.id ?? '')
+                        );
+                        setBatchId(matchingBatch?.id ?? '');
+                      }}
+                      className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1.5 text-xs text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
+                    >
+                      {(calendarContext?.faculties ?? []).map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   {(scope === 'DEGREE' || scope === 'BATCH') && (
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-[#16383e]">
-                        Degree ID
+                        Degree
                       </label>
-                      <input
-                        type="text"
+                      <select
                         value={degreeId}
-                        onChange={(e) => setDegreeId(e.target.value)}
-                        placeholder="UUID (optional)"
-                        className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1.5 text-xs text-[#0b252a] placeholder:text-[#8b9fa4] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
-                      />
+                        onChange={(e) => {
+                          const nextDegreeId = e.target.value;
+                          setDegreeId(nextDegreeId);
+                          const matchingBatch = calendarContext?.batches.find((b) => b.degreeId === nextDegreeId);
+                          setBatchId(matchingBatch?.id ?? '');
+                        }}
+                        className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1.5 text-xs text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
+                      >
+                        {(calendarContext?.degrees ?? [])
+                          .filter((d) => !facultyId || d.facultyId === facultyId)
+                          .map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                      </select>
                     </div>
                   )}
                   {scope === 'BATCH' && (
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-[#16383e]">
-                        Batch ID
+                        Batch
                       </label>
-                      <input
-                        type="text"
+                      <select
                         value={batchId}
                         onChange={(e) => setBatchId(e.target.value)}
-                        placeholder="UUID (optional)"
-                        className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1.5 text-xs text-[#0b252a] placeholder:text-[#8b9fa4] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
-                      />
+                        className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1.5 text-xs text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
+                      >
+                        {(calendarContext?.batches ?? [])
+                          .filter((b) => !degreeId || b.degreeId === degreeId)
+                          .map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name} ({b.year})
+                            </option>
+                          ))}
+                      </select>
                     </div>
                   )}
                 </div>
@@ -899,7 +1130,10 @@ export default function AcademicCalendarView() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setEditingEvent(null);
+                  }}
                   className="rounded-full border border-[#d6e4e3] bg-white px-4 py-2 text-xs font-semibold text-[#16383e] transition hover:bg-[#f5f8f8]"
                 >
                   Cancel
@@ -909,7 +1143,7 @@ export default function AcademicCalendarView() {
                   disabled={submitting}
                   className="rounded-full bg-[#00798c] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#006373] disabled:opacity-50"
                 >
-                  {submitting ? 'Saving...' : 'Create Event'}
+                  {submitting ? 'Saving...' : editingEvent ? 'Save Changes' : 'Create Event'}
                 </button>
               </div>
             </form>

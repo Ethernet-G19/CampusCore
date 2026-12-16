@@ -18,13 +18,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.DayOfWeek;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.time.zone.ZoneRulesException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -143,7 +142,20 @@ public class SlotMatcherService {
                     targetZone.getId(),
                     minMinutes,
                     participantCount,
-                    "At least 3 active batch participants are required to compute aggregated free slots without exposing individual availability.",
+                    "Results suppressed for privacy: at least 3 active batch members are required.",
+                    List.of()
+            );
+        }
+        long contributorCount = userBusySlotRepository.countActiveContributorsInBatch(batchId);
+        if (contributorCount < MIN_PARTICIPANTS_FOR_PRIVACY) {
+            return new SlotMatchResponseDto(
+                    batchId,
+                    from,
+                    to,
+                    targetZone.getId(),
+                    minMinutes,
+                    participantCount,
+                    "Results suppressed for privacy: at least 3 batch members must contribute busy blocks so individual availability cannot be inferred.",
                     List.of()
             );
         }
@@ -162,16 +174,18 @@ public class SlotMatcherService {
             }
         }
 
-        // 2. Expand active weekly busy slots across dates covered by [from, to) in targetZone
+        // 2. Expand active weekly busy slots in each slot's own timezone across [from, to)
         List<UserBusySlot> batchSlots = userBusySlotRepository.findActiveSlotsForBatch(batchId);
-        LocalDate startDate = from.atZone(targetZone).toLocalDate().minusDays(1);
-        LocalDate endDate = to.atZone(targetZone).toLocalDate().plusDays(1);
+        for (UserBusySlot slot : batchSlots) {
+            if (slot.getDayOfWeek() == null) {
+                continue;
+            }
+            ZoneId slotZone = parseZone(slot.getZoneId());
+            LocalDate slotStartDate = from.atZone(slotZone).toLocalDate();
+            LocalDate slotEndDate = to.atZone(slotZone).toLocalDate();
 
-        for (LocalDate date = startDate; !date.isAfter(endDate); date = date.plusDays(1)) {
-            DayOfWeek currentDow = date.getDayOfWeek();
-            for (UserBusySlot slot : batchSlots) {
-                if (slot.getDayOfWeek() != null && slot.getDayOfWeek() == currentDow.getValue()) {
-                    ZoneId slotZone = parseZone(slot.getZoneId());
+            for (LocalDate date = slotStartDate; !date.isAfter(slotEndDate); date = date.plusDays(1)) {
+                if (slot.getDayOfWeek() == date.getDayOfWeek().getValue()) {
                     Instant slotStart = ZonedDateTime.of(date, slot.getStartTime(), slotZone).toInstant();
                     Instant slotEnd = ZonedDateTime.of(date, slot.getEndTime(), slotZone).toInstant();
 
@@ -267,7 +281,7 @@ public class SlotMatcherService {
         }
         try {
             return ZoneId.of(rawZone.trim());
-        } catch (ZoneRulesException ex) {
+        } catch (DateTimeException ex) {
             throw new CalendarValidationException("Invalid timezone identifier: " + rawZone.trim());
         }
     }

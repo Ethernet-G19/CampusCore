@@ -9,6 +9,7 @@ import {
   searchFreeSlots,
 } from '@/services/calendarService';
 import { ApiError } from '@/services/api';
+import { utcIsoToZonedLocal, zonedLocalToUtcIso } from '@/lib/timezone';
 import type {
   BusySlotResponseDto,
   SlotMatchResponseDto,
@@ -25,13 +26,6 @@ const DAY_NAMES: Record<number, string> = {
   6: 'Saturday',
   7: 'Sunday',
 };
-
-function toDatetimeLocal(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
-}
 
 function formatSlotWindow(startIso: string, endIso: string, zoneId: string): string {
   try {
@@ -68,15 +62,14 @@ export default function SlotMatcherView() {
 
   // Batch slot search form
   const [fromLocal, setFromLocal] = useState<string>(() => {
-    const d = new Date();
-    d.setHours(8, 0, 0, 0);
-    return toDatetimeLocal(d);
+    const now = new Date();
+    const todayColombo = utcIsoToZonedLocal(now.toISOString(), DEFAULT_ZONE).slice(0, 10);
+    return `${todayColombo}T08:00`;
   });
   const [toLocal, setToLocal] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 7);
-    d.setHours(20, 0, 0, 0);
-    return toDatetimeLocal(d);
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const futureColombo = utcIsoToZonedLocal(future.toISOString(), DEFAULT_ZONE).slice(0, 10);
+    return `${futureColombo}T20:00`;
   });
   const [minDurationMinutes, setMinDurationMinutes] = useState<number>(30);
   const [searching, setSearching] = useState<boolean>(false);
@@ -157,18 +150,21 @@ export default function SlotMatcherView() {
   const handleSearchSlots = async (e: React.FormEvent) => {
     e.preventDefault();
     setSearchError(null);
+    setMatchResult(null);
 
-    const fromDate = new Date(fromLocal);
-    const toDate = new Date(toLocal);
-    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+    const fromIso = zonedLocalToUtcIso(fromLocal, DEFAULT_ZONE);
+    const toIso = zonedLocalToUtcIso(toLocal, DEFAULT_ZONE);
+    if (!fromIso || !toIso) {
       setSearchError('Please select valid start and end dates.');
       return;
     }
-    if (toDate <= fromDate) {
+    const fromMs = new Date(fromIso).getTime();
+    const toMs = new Date(toIso).getTime();
+    if (toMs <= fromMs) {
       setSearchError('End time must be after start time.');
       return;
     }
-    const spanDays = (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24);
+    const spanDays = (toMs - fromMs) / (1000 * 60 * 60 * 24);
     if (spanDays > 14) {
       setSearchError('Window cannot exceed 14 days.');
       return;
@@ -181,13 +177,14 @@ export default function SlotMatcherView() {
     setSearching(true);
     try {
       const result = await searchFreeSlots({
-        from: fromDate.toISOString(),
-        to: toDate.toISOString(),
+        from: fromIso,
+        to: toIso,
         minDurationMinutes,
         zoneId: DEFAULT_ZONE,
       });
       setMatchResult(result);
     } catch (err) {
+      setMatchResult(null);
       if (err instanceof ApiError) {
         setSearchError(err.message);
       } else {
@@ -446,8 +443,10 @@ export default function SlotMatcherView() {
                     </p>
                   </div>
                 ) : matchResult.freeSlots.length === 0 ? (
-                  <div className="flex min-h-[160px] items-center justify-center rounded-2xl bg-[#f7fafa] px-4 py-6 text-center text-xs text-[#64797e]">
-                    No common free slots found for this window.
+                  <div className="flex min-h-[160px] flex-col items-center justify-center rounded-2xl bg-[#f7fafa] px-4 py-6 text-center text-xs text-[#64797e]">
+                    <p className="font-semibold text-[#16383e]">
+                      {matchResult.statusNote || 'No common free slots found for this window.'}
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-2">

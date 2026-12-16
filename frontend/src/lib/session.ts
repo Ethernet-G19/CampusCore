@@ -2,11 +2,17 @@ import { NextResponse } from 'next/server';
 import { AUTH_COOKIE_NAME, verifyToken } from './auth';
 
 export const REFRESH_COOKIE_NAME = 'campuscore_refresh';
-export const BACKEND_URL =
+
+export function normalizeBackendOrigin(rawUrl: string): string {
+  return rawUrl.trim().replace(/\/+$/, '').replace(/\/api\/v1$/i, '');
+}
+
+export const BACKEND_URL = normalizeBackendOrigin(
   process.env.BACKEND_URL ||
-  process.env.BACKEND_API_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  'http://localhost:8080';
+    process.env.BACKEND_API_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    'http://localhost:8080'
+);
 export const PRIVATE_HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
 
 export function clearSession(response: NextResponse) {

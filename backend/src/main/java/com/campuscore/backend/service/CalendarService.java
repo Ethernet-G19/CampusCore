@@ -1,5 +1,6 @@
 package com.campuscore.backend.service;
 
+import com.campuscore.backend.dto.CalendarContextDto;
 import com.campuscore.backend.dto.CalendarEventRequestDto;
 import com.campuscore.backend.dto.CalendarEventResponseDto;
 import com.campuscore.backend.entity.Batch;
@@ -20,9 +21,9 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.zone.ZoneRulesException;
 import java.util.List;
 import java.util.UUID;
 
@@ -67,7 +68,82 @@ public class CalendarService {
             events = calendarEventRepository.findScopedEventsInRange(from, to, facultyId, degreeId, batchId);
         }
 
-        return events.stream().map(CalendarEventResponseDto::fromEntity).toList();
+        return events.stream()
+                .map(event -> CalendarEventResponseDto.fromEntity(event, canModifyEvent(event, actor)))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public CalendarContextDto getCalendarContext(String actorEmail) {
+        User actor = loadActor(actorEmail);
+        Role role = actor.getRole();
+        boolean canCreate = role == Role.SYSTEM_ADMIN
+                || role == Role.FACULTY_ADMIN
+                || role == Role.MAIN_REP
+                || role == Role.SUB_REP;
+
+        List<EventScope> allowedScopes = switch (role) {
+            case SYSTEM_ADMIN -> List.of(EventScope.GENERAL, EventScope.FACULTY, EventScope.DEGREE, EventScope.BATCH);
+            case FACULTY_ADMIN -> List.of(EventScope.FACULTY, EventScope.DEGREE, EventScope.BATCH);
+            case MAIN_REP, SUB_REP -> List.of(EventScope.DEGREE, EventScope.BATCH);
+            case STUDENT -> List.of();
+        };
+
+        List<CalendarContextDto.OptionDto> faculties;
+        List<CalendarContextDto.DegreeOptionDto> degrees;
+        List<CalendarContextDto.BatchOptionDto> batches;
+
+        if (role == Role.SYSTEM_ADMIN) {
+            faculties = facultyRepository.findAll().stream()
+                    .map(f -> new CalendarContextDto.OptionDto(f.getId(), f.getName()))
+                    .toList();
+            degrees = degreeRepository.findAll().stream()
+                    .map(d -> new CalendarContextDto.DegreeOptionDto(d.getId(), d.getName(), d.getFaculty().getId()))
+                    .toList();
+            batches = batchRepository.findAll().stream()
+                    .map(b -> new CalendarContextDto.BatchOptionDto(
+                            b.getId(), b.getName(), b.getYear(), b.getDegree().getId(), b.getDegree().getFaculty().getId()))
+                    .toList();
+        } else if (role == Role.FACULTY_ADMIN && actor.getFaculty() != null) {
+            Faculty f = actor.getFaculty();
+            faculties = List.of(new CalendarContextDto.OptionDto(f.getId(), f.getName()));
+            degrees = degreeRepository.findByFacultyId(f.getId()).stream()
+                    .map(d -> new CalendarContextDto.DegreeOptionDto(d.getId(), d.getName(), f.getId()))
+                    .toList();
+            batches = batchRepository.findByDegree_Faculty_Id(f.getId()).stream()
+                    .map(b -> new CalendarContextDto.BatchOptionDto(
+                            b.getId(), b.getName(), b.getYear(), b.getDegree().getId(), f.getId()))
+                    .toList();
+        } else {
+            faculties = actor.getFaculty() != null
+                    ? List.of(new CalendarContextDto.OptionDto(actor.getFaculty().getId(), actor.getFaculty().getName()))
+                    : List.of();
+            degrees = actor.getDegree() != null && actor.getFaculty() != null
+                    ? List.of(new CalendarContextDto.DegreeOptionDto(
+                            actor.getDegree().getId(), actor.getDegree().getName(), actor.getFaculty().getId()))
+                    : List.of();
+            batches = actor.getBatch() != null && actor.getDegree() != null && actor.getFaculty() != null
+                    ? List.of(new CalendarContextDto.BatchOptionDto(
+                            actor.getBatch().getId(), actor.getBatch().getName(), actor.getBatch().getYear(),
+                            actor.getDegree().getId(), actor.getFaculty().getId()))
+                    : List.of();
+        }
+
+        return new CalendarContextDto(
+                actor.getFirstName() + " " + actor.getLastName(),
+                role,
+                canCreate,
+                allowedScopes,
+                actor.getFaculty() != null ? actor.getFaculty().getId() : null,
+                actor.getFaculty() != null ? actor.getFaculty().getName() : null,
+                actor.getDegree() != null ? actor.getDegree().getId() : null,
+                actor.getDegree() != null ? actor.getDegree().getName() : null,
+                actor.getBatch() != null ? actor.getBatch().getId() : null,
+                actor.getBatch() != null ? actor.getBatch().getName() : null,
+                faculties,
+                degrees,
+                batches
+        );
     }
 
     public CalendarEventResponseDto createEvent(CalendarEventRequestDto request, String actorEmail) {
@@ -91,7 +167,7 @@ public class CalendarService {
         event.setTimezone(zone);
         event.setCreatedBy(actor);
 
-        return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event));
+        return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event), true);
     }
 
     public CalendarEventResponseDto updateEvent(UUID eventId, CalendarEventRequestDto request, String actorEmail) {
@@ -118,7 +194,7 @@ public class CalendarService {
         event.setEndTime(request.getEndTime());
         event.setTimezone(zone);
 
-        return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event));
+        return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event), true);
     }
 
     public void deleteEvent(UUID eventId, String actorEmail) {
@@ -178,9 +254,8 @@ public class CalendarService {
         }
         String trimmed = rawZone.trim();
         try {
-            ZoneId.of(trimmed);
-            return trimmed;
-        } catch (ZoneRulesException ex) {
+            return ZoneId.of(trimmed).getId();
+        } catch (DateTimeException ex) {
             throw new CalendarValidationException("Invalid timezone identifier: " + trimmed);
         }
     }

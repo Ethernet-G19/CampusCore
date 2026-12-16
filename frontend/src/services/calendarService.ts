@@ -1,6 +1,7 @@
 import type {
   BusySlotRequestDto,
   BusySlotResponseDto,
+  CalendarContextDto,
   CalendarEventRequestDto,
   CalendarEventResponseDto,
   SlotMatchRequestDto,
@@ -60,6 +61,10 @@ async function calendarRequest<T>(url: string, options: RequestInit): Promise<T>
     );
   }
   return data as T;
+}
+
+export function getCalendarContext(): Promise<CalendarContextDto> {
+  return calendarRequest<CalendarContextDto>('/api/calendar/context', { method: 'GET' });
 }
 
 export function getCalendarEvents(from: string, to: string): Promise<CalendarEventResponseDto[]> {

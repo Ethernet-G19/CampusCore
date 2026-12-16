@@ -17,6 +17,10 @@ export async function PUT(
     return calendarErrorResponse(400, 'Invalid event ID');
   }
 
+  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    return calendarErrorResponse(415);
+  }
+
   let body: string;
   try {
     body = JSON.stringify(await request.json());

@@ -224,4 +224,72 @@ class CalendarServiceTest {
         assertEquals("Updated Lecture", res.title());
         assertNotNull(res.batchId());
     }
+
+    @Test
+    void updateEvent_unauthorizedStudent_throwsAccessDenied() {
+        UUID eventId = UUID.randomUUID();
+        CalendarEvent existing = new CalendarEvent();
+        existing.setId(eventId);
+        existing.setCreatedBy(mainRep);
+        existing.setFaculty(faculty);
+        existing.setDegree(degree);
+        existing.setBatch(batch);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("student24@campuscore.edu"))
+                .thenReturn(Optional.of(student));
+        when(calendarEventRepository.findById(eventId)).thenReturn(Optional.of(existing));
+
+        CalendarEventRequestDto req = new CalendarEventRequestDto();
+        req.setTitle("Hacked Lecture");
+        req.setEventType(EventType.LECTURE);
+        req.setScope(EventScope.BATCH);
+        req.setBatchId(batch.getId());
+        req.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        req.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.updateEvent(eventId, req, "student24@campuscore.edu"));
+    }
+
+    @Test
+    void updateEvent_toUnauthorizedScope_throwsAccessDenied() {
+        UUID eventId = UUID.randomUUID();
+        CalendarEvent existing = new CalendarEvent();
+        existing.setId(eventId);
+        existing.setCreatedBy(mainRep);
+        existing.setFaculty(faculty);
+        existing.setDegree(degree);
+        existing.setBatch(batch);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("rep24@campuscore.edu"))
+                .thenReturn(Optional.of(mainRep));
+        when(calendarEventRepository.findById(eventId)).thenReturn(Optional.of(existing));
+
+        CalendarEventRequestDto req = new CalendarEventRequestDto();
+        req.setTitle("Promoted to General");
+        req.setEventType(EventType.EVENT);
+        req.setScope(EventScope.GENERAL);
+        req.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        req.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.updateEvent(eventId, req, "rep24@campuscore.edu"));
+    }
+
+    @Test
+    void createEvent_invalidTimezone_throwsCalendarValidationException() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("admin@campuscore.edu"))
+                .thenReturn(Optional.of(sysAdmin));
+
+        CalendarEventRequestDto req = new CalendarEventRequestDto();
+        req.setTitle("Bad TZ Event");
+        req.setEventType(EventType.EVENT);
+        req.setScope(EventScope.GENERAL);
+        req.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        req.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+        req.setTimezone("+99:00");
+
+        assertThrows(CalendarValidationException.class,
+                () -> calendarService.createEvent(req, "admin@campuscore.edu"));
+    }
 }
