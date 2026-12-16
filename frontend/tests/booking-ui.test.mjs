@@ -37,6 +37,7 @@ before(async () => {
       const url = new URL(req.url, 'http://fixture.test'); actor.calls.push(`${req.method} ${url.pathname}`);
       if (url.pathname === '/api/v1/session') return reply(actor.contextStatus || 200, { displayName: 'Test user', role: actor.role,
         facultyId: actor.facultyId, facultyName: actor.facultyId ? 'Computing' : null, password: 'PRIVATE' });
+      if (url.pathname === '/api/v1/faculties') return reply(200, [{ id: facultyId, name: 'Computing' }]);
       if (url.pathname === '/api/v1/facilities' && req.method === 'GET') return reply(actor.catalogueStatus || 200, actor.facilities);
       if (/\/facilities\/[^/]+\/availability$/.test(url.pathname)) {
         const gate = actor.gate;

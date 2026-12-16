@@ -2,27 +2,10 @@ import type { Availability, Booking, BookingInput, BookingSession, Facility } fr
 import { parseAvailability, parseBooking, parseBookingInput, parseBookingSession, parseFacility, parseList, isBookingDate, isBookingId, isBookingZone } from '@/lib/booking-contract';
 import { ApiError } from './api';
 
-let refreshInFlight: Promise<void> | null = null;
-let sessionGeneration = 0;
-async function send(url: string, options: RequestInit): Promise<Response> {
-  try { return await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' }); }
-  catch { throw new ApiError(0, 'Connection failed', 'Unable to reach the booking service. Please retry.'); }
-}
+import { requestWithRefresh } from './refresh-client';
+
 async function bookingRequest(url: string, options: RequestInit): Promise<unknown> {
-  const generation = sessionGeneration;
-  let response = await send(url, options);
-  if (response.status === 401) {
-    // A late 401 from before a completed renewal should reuse the new cookie, not rotate again.
-    if (generation === sessionGeneration) {
-      if (!refreshInFlight) refreshInFlight = (async () => {
-        const renewal = await send('/api/auth/refresh', { method: 'POST' });
-        if (!renewal.ok) throw new ApiError(renewal.status, 'Session error', renewal.status === 401 ? 'Please sign in again.' : 'Session renewal unavailable. Please retry.');
-        sessionGeneration += 1;
-      })().finally(() => { refreshInFlight = null; });
-      await refreshInFlight;
-    }
-    response = await send(url, options);
-  }
+  const response = await requestWithRefresh(url, options);
   const value: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const message = value && typeof value === 'object' ? (value as Record<string, unknown>).message : null;

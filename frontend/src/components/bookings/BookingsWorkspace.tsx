@@ -8,7 +8,6 @@ import { ApiError } from '@/services/api';
 import { BuildingLibraryIcon, UserGroupIcon } from '@/components/common/Icons';
 import { bookingFailureFeedback, canRetryBookingFailure, type BookingFailure } from '@/lib/booking-feedback';
 import type { Availability, Booking, BookingSession, Facility } from '@/types/booking';
-import LogoutButton from '@/components/layout/LogoutButton';
 import BookingRequestModal from './BookingRequestModal';
 import BookingList from './BookingList';
 
@@ -106,17 +105,7 @@ export default function BookingsWorkspace() {
     refresh(); return true;
   }
   const shown = facilities.filter((item) => `${item.name} ${item.location} ${item.facultyName}`.toLowerCase().includes(search.toLowerCase()));
-  return <div className="min-h-screen bg-[#F4F7F9] font-sans text-[#172D49]">
-    <a href="#booking-content" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3">Skip to bookings</a>
-    <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-5 sm:px-8">
-      <Link href="/dashboard" className="text-2xl font-bold tracking-tight">Campus<span className="text-[#007E9B]">Core</span></Link>
-      <nav aria-label="Workspace" className="order-3 flex w-full gap-5 text-sm font-semibold sm:order-none sm:w-auto">
-        <Link href="/dashboard" className="py-2 text-slate-500 hover:text-cyan-800">Dashboard</Link>
-        <Link href="/dashboard/notices" className="py-2 text-slate-500 hover:text-cyan-800">Noticeboard</Link>
-        <Link href="/dashboard/bookings" aria-current="page" className="border-b-2 border-[#007E9B] py-2 text-cyan-800">Bookings</Link>
-      </nav><div className="flex items-center gap-4"><span className="hidden rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold sm:block">{session ? session.role.split('_').map((word) => word.charAt(0) + word.slice(1).toLowerCase()).join(' ') : 'Workspace'}</span><LogoutButton /></div>
-    </div></header>
-    <main id="booking-content" className="mx-auto max-w-7xl px-5 pb-16 pt-8 sm:px-8 sm:pt-8">
+  return <section id="booking-content" aria-label="Facility Booking" className="mx-auto w-full max-w-[1500px] min-w-0 text-[#172D49]">
       <div className="flex flex-wrap items-end justify-between gap-6"><div><p className="text-xs font-bold uppercase tracking-[.2em] text-cyan-800">Campus spaces</p>
         <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">Facility Booking</h1>
         <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-500 sm:text-base">Find a space, check the schedule, and bring your campus plans together.</p></div>
@@ -130,7 +119,7 @@ export default function BookingsWorkspace() {
         {([['facilities', 'Facilities'], ['mine', `My bookings${loading ? '' : ` (${mine.length})`}`], ...(reviewAllowed ? [['queue', `Approval queue${queueLoading ? '' : ` (${queue.length})`}`]] : [])] as [typeof tab, string][]).map(([value, label]) =>
           <button key={value} onClick={() => setTab(value)} aria-pressed={visibleTab === value} className={`rounded-xl px-4 py-3 text-sm font-semibold ${visibleTab === value ? 'bg-[#172D49] text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}>{label}</button>)}
       </div>
-      {visibleTab === 'facilities' ? <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_330px]">
+      {visibleTab === 'facilities' ? <div className="grid items-start gap-7 xl:grid-cols-[minmax(0,1fr)_330px]">
         <section aria-labelledby="catalogue-title" aria-busy={loading} className="min-w-0"><div className="mb-5 flex flex-wrap items-center justify-between gap-4"><h2 id="catalogue-title" className="text-xl font-bold">Find a facility</h2>
           <label className="text-sm"><span className="sr-only">Search facilities</span><input type="search" placeholder="Search spaces or locations" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 sm:w-64" /></label></div>
           {loading ? <p className="rounded-2xl bg-white p-8 text-sm text-slate-500" role="status">Loading facilities…</p> : errors.catalogue ? <Failure failure={errors.catalogue} retry={refresh} />
@@ -143,7 +132,7 @@ export default function BookingsWorkspace() {
                 <button aria-pressed={selectedId === facility.id} onClick={() => { if (selectedId !== facility.id) { setSelectedId(facility.id); setAvailability(null); } }} aria-label={`Check availability for ${facility.name}`} className="mt-4 min-h-11 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-[#007E9B]">Check availability</button>
               </article>)}</div>}
         </section>
-        <aside aria-labelledby="availability-title" className="rounded-2xl border border-slate-200 bg-white p-6 lg:sticky lg:top-6"><p className="text-xs font-semibold uppercase tracking-wider text-cyan-800">Plan your booking</p><h2 id="availability-title" className="mt-2 text-xl font-bold">Check the schedule</h2>
+        <aside aria-labelledby="availability-title" className="rounded-2xl border border-slate-200 bg-white p-6 xl:sticky xl:top-[116px]"><p className="text-xs font-semibold uppercase tracking-wider text-cyan-800">Plan your booking</p><h2 id="availability-title" className="mt-2 text-xl font-bold">Check the schedule</h2>
           <label className="mt-5 block text-sm font-semibold">Booking date<input type="date" value={date} onChange={(e) => { setDate(e.target.value); setAvailability(null); }} className="mt-2 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-3" /></label>
           <div className="mt-6 border-t border-slate-100 pt-5" aria-busy={availabilityLoading}><h3 className="break-words font-semibold">{selected?.name || 'Select a facility'}</h3>
             <p className="mt-1 text-xs text-slate-500">Approved bookings · {zone}</p>
@@ -161,6 +150,5 @@ export default function BookingsWorkspace() {
       </section>}
       {requesting && <BookingRequestModal facility={requesting} date={date} zone={zone} onClose={() => setRequesting(null)}
         onConflict={() => setAvailabilityVersion((v) => v + 1)} onSubmitted={() => { setRequesting(null); setNotice('Booking request submitted. Awaiting review.'); refresh(); }} />}
-    </main>
-  </div>;
+  </section>;
 }

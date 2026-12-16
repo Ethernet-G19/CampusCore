@@ -347,6 +347,79 @@ try {
     assert.equal(await page.getByText('Your booking', { exact: true }).count(), 0);
     await page.screenshot({ path: path.join(evidence, 'my-bookings-desktop.png'), fullPage: true });
   });
+  for (const key of ['system', 'facultyA', 'main', 'sub', 'studentA']) for (const width of [320, 375, 768, 1024, 1280, 1440, 1920]) {
+    await check(`SHELL_${key}_${width}`, 'Real role navigation, responsive shell, catalogue and modal', async () => {
+      const actor = pages[key]; const page = actor.page;
+      await page.setViewportSize({ width, height: width < 500 ? 900 : 1080 }); await gotoBookings(actor);
+      await page.locator('header').getByText('Loading profile…', { exact: true }).waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('main').count(), 1); assert.equal(await page.locator('header').count(), 1);
+      assert.equal(await page.getByRole('button', { name: /Approval queue/ }).count(), ['system', 'facultyA'].includes(key) ? 1 : 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const catalogue = await page.locator('section[aria-labelledby="catalogue-title"]').boundingBox();
+      const availability = await page.locator('aside[aria-labelledby="availability-title"]').boundingBox();
+      if (width < 1280) assert.ok(availability.y >= catalogue.y + catalogue.height - 1, 'Availability stacks below catalogue before the wide breakpoint');
+      if (width >= 768) assert.ok((await page.locator('#booking-content article').first().boundingBox()).width >= 240);
+      if (width >= 1024) {
+        assert.equal((await page.locator('#workspace-sidebar').boundingBox()).width, 280);
+        assert.equal((await page.locator('header').boundingBox()).height, 92);
+      } else {
+        const menu = page.getByRole('button', { name: 'Open navigation menu', exact: true });
+        await menu.click(); await page.getByRole('dialog', { name: 'CampusCore navigation', exact: true }).waitFor();
+        await page.keyboard.press('Escape'); assert.equal(await menu.evaluate(el => el === document.activeElement), true);
+        await menu.click();
+      }
+      await page.locator('#workspace-sidebar').getByRole('link', { name: 'Home', exact: true }).click();
+      await page.waitForURL('**/dashboard');
+      await page.getByRole('link', { name: 'Book a campus facility', exact: true }).click(); await page.waitForURL('**/dashboard/bookings');
+      await page.waitForFunction(() => document.querySelector('section[aria-labelledby="catalogue-title"]')?.getAttribute('aria-busy') === 'false');
+      if (width < 1024) await page.getByRole('button', { name: 'Open navigation menu', exact: true }).click();
+      assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Facility Booking', exact: true }).getAttribute('aria-current'), 'page');
+      if (width < 1024) await page.keyboard.press('Escape');
+      await page.screenshot({ path: path.join(evidence, `master-${key}-${width}.png`), fullPage: true });
+      await page.getByRole('button', { name: 'Request this space', exact: true }).click();
+      const modal = await page.getByRole('dialog', { name: /./ }).boundingBox();
+      assert.ok(modal.y >= 0 && modal.y + modal.height <= page.viewportSize().height + 1);
+      await page.keyboard.press('Escape'); assert.equal(await page.getByRole('button', { name: 'Request this space', exact: true }).evaluate(el => el === document.activeElement), true);
+    });
+  }
+  await check('SHELL_REFRESH_CONCURRENCY', 'Real simultaneous shell/booking expiry uses one renewal and preserves cookies', async () => {
+    // A fresh browser context excludes earlier-page in-flight requests from the expiry schedule.
+    const account = fixtures.actors.studentA;
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Colombo' }); contexts.push(context);
+    const login = await context.request.post(origin + '/api/auth/login', { data: { identifier: account.email, password: account.password } });
+    assert.equal(login.status(), 200);
+    const page = await context.newPage(); const actor = { context, page, actor: account };
+    const before = await actor.context.cookies(); const oldRefresh = before.find(c => c.name === 'campuscore_refresh').value; privateValues.add(oldRefresh);
+    let releaseRequests, requestsArrived, releaseRenewal; const requestsGate = new Promise(resolve => { releaseRequests = resolve; });
+    const arrived = new Promise(resolve => { requestsArrived = resolve; });
+    const renewalGate = new Promise(resolve => { releaseRenewal = resolve; });
+    let gated = 0, rejected = 0, renewals = 0;
+    const resource = url => url.pathname === '/api/notices/context' || url.pathname === '/api/facilities' || ['/api/bookings/context', '/api/bookings/me'].includes(url.pathname);
+    const observe = response => { if (resource(new URL(response.url())) && response.status() === 401) { rejected++; if (rejected >= 4) releaseRenewal(); } };
+    page.on('response', observe);
+    await page.route(resource, async route => { gated++; if (gated >= 4) requestsArrived(); await requestsGate; await route.continue(); });
+    await page.route('**/api/auth/refresh', async route => { renewals++; await renewalGate; await route.continue(); });
+    try {
+      await page.goto(origin + '/dashboard/bookings', { waitUntil: 'domcontentloaded' });
+      await Promise.race([arrived, pause(10000).then(() => { throw Error('Expected four real initial requests'); })]);
+      await actor.context.clearCookies({ name: 'campuscore_token' });
+      const prefetch = await actor.context.request.get(origin + '/dashboard/notices', { headers: { 'next-router-prefetch': '1', RSC: '1' } });
+      assert.equal(prefetch.status(), 401); assert.equal(prefetch.headers()['set-cookie'], undefined);
+      // Gate only the initial requests; retries use the browser's ordinary cookie dispatch.
+      await page.unroute(resource); releaseRequests();
+      await Promise.race([renewalGate, pause(10000).then(() => { throw Error('Expected four real HTTP 401 responses'); })]);
+      await page.waitForFunction(() => document.querySelector('section[aria-labelledby="catalogue-title"]')?.getAttribute('aria-busy') === 'false');
+      await page.locator('header').getByText('Student', { exact: true }).waitFor();
+      if (renewals !== 1) console.log('Refresh diagnostic', JSON.stringify({renewals, rejected, gated, runtime: await page.evaluate(() => { const s = globalThis[Symbol.for('campuscore.refresh-client.v1')]; return s ? {generation:s.generation, inFlight:!!s.inFlight} : null; })}));
+      assert.equal(renewals, 1); assert.equal(rejected, 4);
+      const after = await actor.context.cookies(); for (const c of after) privateValues.add(c.value);
+      assert.ok(after.find(c => c.name === 'campuscore_token' && c.httpOnly && c.secure));
+      assert.notEqual(after.find(c => c.name === 'campuscore_refresh').value, oldRefresh);
+      assert.equal((await call(actor, '/api/bookings/context')).status, 200);
+    } finally { releaseRequests(); releaseRenewal(); page.off('response', observe); await page.unrouteAll({ behavior: 'wait' }); }
+    await page.goto(origin + '/dashboard/notices'); await page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }).waitFor();
+    assert.ok(!(await page.locator('main').innerText()).includes('Please sign in again'));
+  });
   await check('LOGOUT', 'Real server logout clears the browser session and redirects', async () => {
     const actor = pages.studentB; await gotoBookings(actor); await actor.page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await actor.page.waitForURL('**/auth/login'); assert.ok(!(await actor.context.cookies()).some((c) => c.name === 'campuscore_refresh'));

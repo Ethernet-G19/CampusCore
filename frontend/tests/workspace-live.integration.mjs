@@ -16,12 +16,13 @@ assert.match(pgPort || '', /^\d+$/, 'Supply the port of a dedicated test cluster
 assert.notEqual(pgPort, '5432', 'Do not use the shared default PostgreSQL port');
 const pgBin = process.env.T8A_PG_BIN || '/Applications/Postgres.app/Contents/Versions/latest/bin';
 const pgUser = process.env.T8A_PG_USER || 't8a_review';
+const pgPassword = process.env.T8A_PG_PASSWORD || '';
 const database = `campuscore_t8a_${randomUUID().slice(0, 8)}_test`;
 const output = process.env.T8A_ARTIFACTS || `/private/tmp/${database}`;
 mkdirSync(output, { recursive: true, mode: 0o700 });
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const key = randomBytes(64).toString('base64');
-const children = [], actors = new Map(), privateValues = new Set([key]);
+const children = [], actors = new Map(), privateValues = new Set([key, ...(pgPassword ? [pgPassword] : [])]);
 const roles = { SYSTEM_ADMIN: 'System Administrator', FACULTY_ADMIN: 'Faculty Administrator', MAIN_REP: 'Main Representative', SUB_REP: 'Sub Representative', STUDENT: 'Student' };
 const environments = Object.fromEntries(['PATH', 'HOME', 'JAVA_HOME', 'TMPDIR', 'LANG'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
 let browser, origin, api, backendLog = '', nextLog = '', facultyA, facultyB;
@@ -33,7 +34,7 @@ const redact = value => {
 const quote = value => `'${String(value).replaceAll("'", "''")}'`;
 function sql(statement, db = database) {
   const r = spawnSync(path.join(pgBin, 'psql'), ['-X', '-w', '-h', '127.0.0.1', '-p', pgPort, '-U', pgUser, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1'], {
-    env: { ...environments, PGPASSWORD: '', PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
+    env: { ...environments, PGPASSWORD: pgPassword, PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
   });
   assert.equal(r.status, 0, redact(r.stderr)); return r.stdout.trim();
 }
@@ -96,12 +97,12 @@ before(async () => {
   const backendPort = await port(), nextPort = await port();
   api = `http://127.0.0.1:${backendPort}`; origin = `http://localhost:${nextPort}`;
   const backend = start('java', ['-jar', path.resolve('../backend/target/backend-0.0.1-SNAPSHOT.jar'), '--server.address=127.0.0.1', `--server.port=${backendPort}`, '--spring.flyway.clean-disabled=true', '--spring.flyway.baseline-on-migrate=false'], path.resolve('../backend'), {
-    DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`, DB_USERNAME: pgUser, DB_PASSWORD: '', JWT_SECRET_KEY: key, JWT_EXPIRATION: '900000', MAIL_HOST: '127.0.0.1', MAIL_PORT: '1',
+    DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`, DB_USERNAME: pgUser, DB_PASSWORD: pgPassword, JWT_SECRET_KEY: key, JWT_EXPIRATION: '900000', MAIL_HOST: '127.0.0.1', MAIL_PORT: '1',
   }, value => { backendLog += value; });
   await ready(api + '/api/v1/session', backend, 401);
   const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
   await ready(origin + '/dashboard', next, 307);
-  assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success'), '1,2,3,4,5');
+  assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success'), '1,2,3,4,5,8');
   const admin = await account('SYSTEM_ADMIN');
   facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
   facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);
@@ -138,7 +139,7 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
   } else { assert.ok(main.x < 40); await menu(page); }
   await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Home' }));
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).count(), role === 'SYSTEM_ADMIN' ? 1 : 0);
-  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 7);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 6);
   assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true] a, #workspace-sidebar [aria-disabled=true] button').count(), 0);
   await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
   await page.waitForURL('**/dashboard/notices'); await settled(page); await visible(page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }));
@@ -161,6 +162,7 @@ test('Home shows a real empty category and returns to populated newest-first fee
   await visible(page.getByText('No notices yet', { exact: true }));
   assert.equal(await page.getByRole('button', { name: 'Campus Life', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.getByRole('button', { name: 'Academics', exact: true }).click(); await settled(page);
+  await page.waitForFunction(() => document.querySelectorAll('main article').length === 5);
   const data = await (await page.request.get(origin + '/api/notices?category=ACADEMIC')).json();
   assert.deepEqual(await page.locator('main article h3').allTextContents(), data.slice(0, 5).map(n => n.title));
 });
@@ -260,7 +262,7 @@ test('Academic Administration integration finding is reproducible and remains se
   const { page, actor } = await open(t, 'SYSTEM_ADMIN'); await settled(page);
   const requests = [];
   // Observe and abort legacy direct calls; never contact an existing service on port 8080.
-  await page.route(/http:\/\/localhost:8080\/api\/v1\/(faculties|degrees|batches)(\?|$)/, async route => {
+  await page.route(url => /^\/api\/v1\/(faculties|degrees|batches)$/.test(url.pathname), async route => {
     requests.push({ url: route.request().url(), authorization: route.request().headers().authorization });
     await route.abort('failed');
   });
@@ -270,6 +272,6 @@ test('Academic Administration integration finding is reproducible and remains se
   assert.equal(requests.length, 3); assert.ok(requests.every(r => !r.authorization));
   assert.equal((await fetch(api + '/api/v1/faculties')).status, 401);
   assert.equal((await spring('/api/v1/faculties', undefined, actor)).length, 2);
-  console.log('SEPARATE FINDING: academic browser calls localhost:8080 directly without Authorization; isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
+  console.log('SEPARATE FINDING: academic browser calls lack Authorization (API base may use configured rewrites); isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
   await page.getByRole('link', { name: 'Noticeboard', exact: true }).click(); await page.waitForURL('**/dashboard/notices'); await settled(page);
 });

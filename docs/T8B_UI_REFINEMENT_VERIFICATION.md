@@ -1,5 +1,11 @@
 # T8B UI refinements and manual QA — December 7, 2026
 
+**Current: [T8A–T8B master integration — December 16, 2026](T8B_MASTER_INTEGRATION_VERIFICATION.md).**
+398 backend, 239 frontend unit, 54 fixture UI, 79 real booking full-stack,
+31 workspace and 23 Noticeboard checks passed with zero failures/skips.
+The shared shell is now integrated; earlier implementation/environment statements
+below are historical. Use the current report for the running review URL.
+
 The final UI refinements preserve the approved RBAC, faculty and ownership checks,
 transaction/locking behavior, PostgreSQL exclusion constraint, migrations, HttpOnly
 cookie authentication and same-origin proxy architecture. T8A remains separate.

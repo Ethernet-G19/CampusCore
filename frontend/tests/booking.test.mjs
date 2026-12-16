@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const ts = require('typescript'); const { NextRequest } = require('next/server');
 const key = randomBytes(64); const originalFetch = globalThis.fetch;
 process.env.JWT_SECRET = key.toString('base64'); process.env.BACKEND_URL = 'http://booking-backend.test:8080';
-afterEach(() => { globalThis.fetch = originalFetch; });
+afterEach(() => { globalThis.fetch = originalFetch; delete globalThis[Symbol.for('campuscore.refresh-client.v1')]; });
 function modules() {
   const cache = new Map();
   function load(name) {

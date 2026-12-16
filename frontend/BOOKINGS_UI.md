@@ -1,5 +1,11 @@
 # Facility booking UI and verification
 
+**Current: [T8A–T8B master integration — December 16, 2026](../docs/T8B_MASTER_INTEGRATION_VERIFICATION.md).**
+398 backend, 239 frontend unit, 54 fixture UI, 79 real booking full-stack,
+31 workspace and 23 Noticeboard checks passed with zero failures/skips.
+The shared shell is now integrated; earlier implementation/environment statements
+below are historical. Use the current report for the running review URL.
+
 [Latest UI refinements and user-reported manual QA — December 7, 2026](../docs/T8B_UI_REFINEMENT_VERIFICATION.md)
 records 398 backend, 215 frontend unit, 54 browser and 43 real full-stack passes,
 with no skips, plus separate demonstration data. Earlier results below are historical.
