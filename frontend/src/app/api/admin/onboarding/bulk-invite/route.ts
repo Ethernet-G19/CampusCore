@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
         method: 'POST',
         cache: 'no-store',
         redirect: 'manual',
-        signal: AbortSignal.timeout(120000),
+        signal: AbortSignal.timeout(110000),
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',

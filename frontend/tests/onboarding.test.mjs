@@ -11,6 +11,7 @@ const ts = require('typescript');
 const { NextRequest } = require('next/server');
 const signingKey = randomBytes(64);
 const originalFetch = globalThis.fetch;
+const originalAbortSignalTimeout = AbortSignal.timeout;
 const originalSecret = process.env.JWT_SECRET;
 const originalBackend = process.env.BACKEND_URL;
 process.env.JWT_SECRET = signingKey.toString('base64');
@@ -18,6 +19,7 @@ process.env.BACKEND_URL = 'http://onboarding-backend.test:8080';
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  AbortSignal.timeout = originalAbortSignalTimeout;
   process.env.JWT_SECRET = signingKey.toString('base64');
 });
 process.on('exit', () => {
@@ -196,9 +198,15 @@ test('bulk invite proxy enforces same-origin, role RBAC, strict schema, and forw
     Response.json({ message: 'Rate limit exceeded' }, { status: 429 });
   assert.equal((await route.POST(makeReq(repToken, validPayload))).status, 429);
 
+  let upstreamTimeout;
+  AbortSignal.timeout = (milliseconds) => {
+    upstreamTimeout = milliseconds;
+    return originalAbortSignalTimeout(milliseconds);
+  };
   globalThis.fetch = async (url, options) => {
     assert.equal(url, 'http://onboarding-backend.test:8080/api/v1/admin/invite-students/bulk');
     assert.equal(options.headers.Authorization, `Bearer ${repToken}`);
+    assert.equal(upstreamTimeout, 110000);
     return Response.json({
       facultyId: facultyA.id,
       batchId: batchA.id,
