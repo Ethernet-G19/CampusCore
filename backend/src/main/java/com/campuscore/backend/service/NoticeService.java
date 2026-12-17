@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+
 @Service
 @Transactional
 public class NoticeService {
@@ -94,7 +95,7 @@ public class NoticeService {
                     : noticeRepository.findByCategoryOrderByCreatedAtDesc(category);
         } else {
             UUID facultyId = actor.getFaculty() != null ? actor.getFaculty().getId() : null;
-            Batch batch = actor.getBatch();
+            Batch batch = AccountScope.consistentBatch(actor);
             if (batch != null) {
                 notices = category == null
         ? noticeRepository.findVisibleToBatchMember(
@@ -196,10 +197,10 @@ public class NoticeService {
                     "Batch notices must not specify a faculty; it is taken from your account.");
         }
 
-        Batch ownBatch = actor.getBatch();
-        if (ownBatch == null || ownBatch.getDegree() == null || ownBatch.getDegree().getFaculty() == null) {
-            throw new AccessDeniedException("Your account is not assigned to a batch.");
-        }
+        Batch ownBatch = AccountScope.consistentBatch(actor);
+        if (ownBatch == null) {
+            throw new AccessDeniedException("Your account is not assigned to a batch in your faculty.");
+     }
         String batchNumber = ownBatch.getBatchNumber();
         if (batchNumber == null) {
             throw new AccessDeniedException(
@@ -278,10 +279,10 @@ public class NoticeService {
 public List<DegreeOptionDto> getDegreeOptions(String actorEmail) {
     User actor = loadActor(actorEmail);
     requirePublisher(actor, NoticeAudience.DEGREE_BATCH);
-    Batch ownBatch = actor.getBatch();
-    if (ownBatch == null || ownBatch.getDegree() == null || ownBatch.getDegree().getFaculty() == null) {
-        throw new AccessDeniedException("Your account is not assigned to a batch.");
-    }
+    Batch ownBatch = AccountScope.consistentBatch(actor);
+    if (ownBatch == null) {
+        throw new AccessDeniedException("Your account is not assigned to a batch in your faculty.");
+   }
     String batchNumber = ownBatch.getBatchNumber();
     if (batchNumber == null) {
         throw new AccessDeniedException("Your batch has no batch number yet. Ask an administrator to set it.");

@@ -597,4 +597,42 @@ class NoticeServiceTest {
         assertThrows(AccessDeniedException.class, () -> noticeService.getDegreeOptions(ACTOR_EMAIL));
         verifyNoInteractions(batchRepository);
     }
+        // ---- faculty and batch assignment must agree ----
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "MAIN_REP, MISSING_FACULTY", "MAIN_REP, CONFLICTING_FACULTY", "MAIN_REP, MISSING_BATCH",
+            "SUB_REP, MISSING_FACULTY", "SUB_REP, CONFLICTING_FACULTY", "SUB_REP, MISSING_BATCH"})
+    void repWithBrokenAssignmentCannotPublishOrListDegrees(Role role, String problem) {
+        Faculty accountFaculty = switch (problem) {
+            case "MISSING_FACULTY" -> null;
+            case "CONFLICTING_FACULTY" -> science;
+            default -> computing;
+        };
+        User actor = authorize(role, accountFaculty);
+        actor.setBatch(problem.equals("MISSING_BATCH") ? null : cohortBatch(computing, "AI", "B24"));
+
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.BATCH, null), ACTOR_EMAIL));
+        assertThrows(AccessDeniedException.class, () -> noticeService.publishNotice(
+                new NoticeRequestDto("T", "C", NoticeCategory.ACADEMIC,
+                        NoticeAudience.DEGREE_BATCH, null, UUID.randomUUID()), ACTOR_EMAIL));
+        assertThrows(AccessDeniedException.class, () -> noticeService.getDegreeOptions(ACTOR_EMAIL));
+
+        verifyNoInteractions(noticeRepository, degreeRepository, batchRepository, pollService);
+    }
+
+    @Test
+    void conflictingAssignmentReadsOnlyGeneralAndAccountFacultyNotices() {
+        User actor = authorize(Role.MAIN_REP, science);
+        actor.setBatch(cohortBatch(computing, "AI", "B24"));
+        when(noticeRepository.findByFacultyIsNullOrFaculty_IdOrderByCreatedAtDesc(science.getId()))
+                .thenReturn(List.of());
+
+        noticeService.getNotices(null, ACTOR_EMAIL);
+
+        verify(noticeRepository).findByFacultyIsNullOrFaculty_IdOrderByCreatedAtDesc(science.getId());
+        verifyNoMoreInteractions(noticeRepository);
+    }
 }

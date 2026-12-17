@@ -88,6 +88,22 @@ class NoticeVisibilityTest {
         assertTrue(isVisibleTo(admin, notice(NoticeAudience.DEGREE_BATCH, computing, null, aiB24)));
     }
 
+
+    @Test
+    void brokenAssignmentSeesNoBatchNotices() {
+        Notice cohort = notice(NoticeAudience.BATCH, computing, "B24", null);
+        Notice degreeOnly = notice(NoticeAudience.DEGREE_BATCH, computing, null, aiB24);
+        Notice otherCohort = notice(NoticeAudience.BATCH, science, "B24", null);
+
+        for (Role role : new Role[] {Role.MAIN_REP, Role.SUB_REP, Role.STUDENT}) {
+            assertFalse(isVisibleTo(user(role, null, aiB24), cohort));
+            assertFalse(isVisibleTo(user(role, null, aiB24), degreeOnly));
+            assertFalse(isVisibleTo(user(role, science, aiB24), degreeOnly));
+            assertFalse(isVisibleTo(user(role, science, aiB24), otherCohort));
+        }
+    }
+
+
     private Notice notice(NoticeAudience audience, Faculty faculty, String batchNumber, Batch batch) {
         Notice notice = new Notice();
         notice.setId(UUID.randomUUID());
