@@ -83,3 +83,28 @@ test('request: DEGREE_BATCH without a degree, or with CAMPUS_LIFE, is rejected',
     title: 'x', content: 'y', category: 'CAMPUS_LIFE', audience: 'DEGREE_BATCH', facultyId: null, degreeId,
   }), null);
 });
+const notice = (id, audience, day, category = 'ACADEMIC') =>
+  ({ id, audience, category, createdAt: `2026-12-${day}T10:00:00Z` });
+
+test('Home places all four audiences by audience, newest first', () => {
+  const feed = [
+    notice('general', 'GENERAL', '01'), notice('faculty', 'FACULTY', '02'),
+    notice('batch', 'BATCH', '03'), notice('degree', 'DEGREE_BATCH', '04'),
+  ];
+  const ids = (tab) => tabs.latestForTab(feed, tab).map((item) => item.id);
+  assert.deepEqual(ids('ACADEMICS'), ['degree', 'batch']);
+  assert.deepEqual(ids('CAMPUS_LIFE'), ['faculty', 'general']);
+});
+
+test('a legacy ACADEMIC + GENERAL notice shows under Campus Life', () => {
+  const feed = [notice('legacy', 'GENERAL', '01', 'ACADEMIC')];
+  assert.equal(tabs.latestForTab(feed, 'ACADEMICS').length, 0);
+  assert.equal(tabs.latestForTab(feed, 'CAMPUS_LIFE')[0].id, 'legacy');
+});
+
+test('Home filters before taking the 5 newest', () => {
+  const batch = ['01', '02', '03', '04', '05', '06'].map((day) => notice(`b${day}`, 'BATCH', day));
+  const general = ['10', '11', '12', '13', '14'].map((day) => notice(`g${day}`, 'GENERAL', day));
+  const result = tabs.latestForTab([...batch, ...general], 'ACADEMICS');
+  assert.deepEqual(result.map((item) => item.id), ['b06', 'b05', 'b04', 'b03', 'b02']);
+});

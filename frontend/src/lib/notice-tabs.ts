@@ -8,3 +8,12 @@ export const tabForAudience = (audience: NoticeAudience): NoticeTab =>
 
 export const categoryForAudience = (audience: NoticeAudience): NoticeCategory =>
   tabForAudience(audience) === 'ACADEMICS' ? 'ACADEMIC' : 'CAMPUS_LIFE';
+/** Newest notices for one tab. Filters by audience first, then applies the limit. */
+export function latestForTab<T extends { audience: NoticeAudience; createdAt: string }>(
+  items: readonly T[], tab: NoticeTab, limit = 5,
+): T[] {
+  return items
+    .filter((item) => tabForAudience(item.audience) === tab)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, limit);
+}
