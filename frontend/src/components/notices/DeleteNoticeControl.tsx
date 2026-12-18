@@ -48,7 +48,7 @@ export default function DeleteNoticeControl({ notice, onDelete }: {
     <div role="group" aria-label="Confirm notice deletion" className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-4">
       <p className="text-sm font-semibold text-red-900">Delete this notice?</p>
       <p className="mt-1 text-xs leading-6 text-red-800">
-        {notice.poll ? 'The poll and all its votes will be removed too. ' : ''}This cannot be undone.
+        {notice.authorName ? `Written by ${notice.authorName}. ` : ''}{notice.poll ? 'The poll and all its votes will be removed too. ' : ''}Deletion is permanent. This cannot be undone.
       </p>
       {error && <p role="alert" className="mt-2 text-xs text-red-900">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">

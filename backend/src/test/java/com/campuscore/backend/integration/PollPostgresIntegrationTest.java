@@ -465,6 +465,31 @@ class PollPostgresIntegrationTest {
         assertEquals(0, rows("notices", "id", plain));
     }
 
+    @Test
+    void authorDeletesTheirOwnBatchNoticeWithItsPoll() throws Exception {
+        UUID pollId = cohort.poll().getId();
+        User student = account(Role.STUDENT, facultyA, aiB24);
+        vote(student, pollId, cohort.yes().getId()).andExpect(status().isOk());
+
+        deleteNotice(author, cohort.poll().getNotice().getId()).andExpect(status().isNoContent());
+
+        assertNoticeFullyGone(cohort);
+        assertNoticeUntouched(aiOnly, 0);
+    }
+
+    @Test
+    void peerRepWhoIsNotTheAuthorMayDeleteAnotherRepsNotice() throws Exception {
+        User peer = account(Role.SUB_REP, facultyA, aiB24);
+        UUID noticeId = cohort.poll().getNotice().getId();
+        assertTrue(!peer.getId().equals(author.getId()), "the deleting rep must not be the author");
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM notices WHERE id = ? AND author_id = ?",
+                Integer.class, noticeId, author.getId()));
+
+        deleteNotice(peer, noticeId).andExpect(status().isNoContent());
+
+        assertNoticeFullyGone(cohort);
+    }
+
     // ---------- helpers ----------
 
     private ResultActions deleteNotice(User actor, UUID noticeId) throws Exception {
