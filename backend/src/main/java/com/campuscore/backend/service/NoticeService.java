@@ -143,6 +143,10 @@ public class NoticeService {
      * Who may delete follows who may see: a Sub Rep reaches the cohort notices and their own
      * degree's notices, a Main Rep reaches every degree of the cohort. A notice the rep cannot
      * see looks like a missing one (404). GENERAL and FACULTY notices belong to the admins (403).
+     *
+     * Policy (approved by Janitha): peer moderation. A rep may delete another rep's batch
+     * notice and its poll, not only their own. Deletion is permanent, so the UI warns and
+     * names the original author. Covered by author, peer and outsider tests.
      */
     public void deleteNotice(UUID noticeId, String actorEmail) {
         User actor = loadActor(actorEmail);
