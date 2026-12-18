@@ -1,6 +1,8 @@
 # Facility booking UI and verification
 
-**Current: [T8A–T8B master integration — December 16, 2026](../docs/T8B_MASTER_INTEGRATION_VERIFICATION.md).**
+Current booking review permissions and reproduction steps are in the [Main Rep verification record](../docs/T8B_MAIN_REP_VERIFICATION.md).
+
+**Historical baseline: [T8A–T8B master integration — December 16, 2026](../docs/T8B_MASTER_INTEGRATION_VERIFICATION.md).**
 398 backend, 239 frontend unit, 54 fixture UI, 79 real booking full-stack,
 31 workspace and 23 Noticeboard checks passed with zero failures/skips.
 The shared shell is now integrated; earlier implementation/environment statements
@@ -15,11 +17,12 @@ adds an actual browser → production Next.js → Spring Boot → PostgreSQL run
 40 checks passed without HTTP fixtures. The December 1 results below remain a
 historical checkpoint. Current backend verification has zero skipped cases.
 
-The T8B page at `/dashboard/bookings` provides the authorized facility catalogue,
-date availability, a booking request dialog, My Bookings with cancellation, and
-an administrator approval queue. It is self-contained within the current T8B
-application. The unmerged T8A shell, shared layout components, dashboard entry
-page and existing Noticeboard remain unchanged.
+Facility Booking uses the shared dashboard shell. System Admins, Faculty Admins and
+faculty-assigned Main Reps see the approval queue tab. Spring validates the live
+academic assignment before returning any rows. Main Reps see other requesters’
+names only in the authorized queue and find their own requests in My bookings.
+An empty queue explains that distinction. Sub Reps and Students see Facilities
+and My bookings.
 
 ## Backend review and verified correction
 
@@ -38,8 +41,7 @@ scalar facility ID, so it does not cache an old booking before locks are acquire
 The overlap recheck and write occur while the facility lock is held; the partial
 PostgreSQL exclusion constraint independently protects alternative write paths.
 
-Service authorization reloads the active account, checks administrator authority
-for management/review, scopes facilities by the current faculty, and checks the
+Service authorization reloads the active account, checks separate management and review permissions, scopes facilities by the current faculty, and checks the
 requester before cancellation. Requester, reviewer and workflow status cannot be
 selected by request DTO fields. The named exclusion failure remains a fixed 409;
 unrelated integrity failures remain distinct and do not disclose SQL to the client.

@@ -21,7 +21,7 @@ const rooms = [
 ];
 let backend, next, browser, origin; let output = '';
 const listening = (server) => new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => resolve(server.address().port)); });
-const manager = (actor) => actor.role === 'SYSTEM_ADMIN' || actor.role === 'FACULTY_ADMIN' && actor.facultyId;
+const reviewer = (actor) => actor.role === 'SYSTEM_ADMIN' || ['FACULTY_ADMIN', 'MAIN_REP'].includes(actor.role) && actor.facultyId;
 function record(actor, overrides = {}) {
   const startTime = new Date(Date.now() + 3 * 86400000).toISOString();
   return { id: randomUUID(), facilityId: rooms[0].id, facilityName: rooms[0].name, facultyId,
@@ -46,7 +46,7 @@ before(async () => {
           busyRanges: actor.busy?.[url.searchParams.get('date')] || [] });
       }
       if (url.pathname === '/api/v1/bookings/me') return reply(200, actor.mine);
-      if (url.pathname === '/api/v1/bookings/pending') return reply(manager(actor) ? 200 : 403, manager(actor) ? actor.queue : {});
+      if (url.pathname === '/api/v1/bookings/pending') return reply(reviewer(actor) ? 200 : 403, reviewer(actor) ? actor.queue : {});
       if (url.pathname === '/api/v1/bookings' && req.method === 'POST') {
         let raw = ''; for await (const chunk of req) raw += chunk;
         const body = JSON.parse(raw); actor.posts.push(body);
@@ -60,7 +60,7 @@ before(async () => {
       if (match) {
         const [, id, action] = match; actor.actions.push(action);
         if (actor.actionStatus) return reply(actor.actionStatus, {});
-        if (action !== 'cancel' && !manager(actor)) return reply(403, {});
+        if (action !== 'cancel' && !reviewer(actor)) return reply(403, {});
         const booking = (action === 'cancel' ? actor.mine : actor.queue).find((item) => item.id === id);
         if (!booking) return reply(404, {});
         if (action === 'cancel') booking.status = 'CANCELLED';
@@ -112,8 +112,8 @@ test('unauthenticated bookings redirect to existing login', async () => {
 });
 for (const role of ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP', 'STUDENT']) test(`${role} sees role-appropriate review controls`, async (t) => {
   const { page, actor } = await open(t, role); await ready(page);
-  assert.equal(await page.getByRole('button', { name: /Approval queue/ }).count(), ['SYSTEM_ADMIN', 'FACULTY_ADMIN'].includes(role) ? 1 : 0);
-  if (!['SYSTEM_ADMIN', 'FACULTY_ADMIN'].includes(role)) assert.equal(actor.calls.filter((c) => c.endsWith('/pending')).length, 0);
+  assert.equal(await page.getByRole('button', { name: /Approval queue/ }).count(), ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP'].includes(role) ? 1 : 0);
+  if (!['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP'].includes(role)) assert.equal(actor.calls.filter((c) => c.endsWith('/pending')).length, 0);
 });
 test('booking request uses absolute instants and refreshes My bookings', async (t) => {
   const { page, actor } = await open(t); await ready(page); await modal(page); await fill(page); await page.getByRole('button', { name: 'Submit request', exact: true }).click();
@@ -146,6 +146,14 @@ test('cancellation requires confirmation and refreshes the returned status', asy
   await page.getByRole('button', { name: 'Confirm cancellation', exact: true }).click(); await visible(page.getByText('Booking cancelled.'));
   await visible(page.getByText('Cancelled', { exact: true })); assert.deepEqual(actor.actions, ['cancel']);
 });
+test('Main Rep empty queue explains scope and where to find personal requests', async (t) => {
+  const { page } = await open(t, 'MAIN_REP');
+  await ready(page);
+  await page.getByRole('button', { name: /Approval queue/ }).click();
+  await visible(page.getByText('There are no other requests awaiting review in your faculty. Your own requests appear in My bookings.'));
+  await visible(page.getByRole('heading', { name: 'No requests to review' }));
+});
+
 for (const action of ['Approve', 'Reject']) test(`administrator can ${action.toLowerCase()} and refresh the queue`, async (t) => {
   const { page, actor } = await open(t, 'FACULTY_ADMIN'); actor.queue.push(record(actor)); await ready(page); await page.getByRole('button', { name: 'Refresh bookings' }).click();
   await page.getByRole('button', { name: /Approval queue/ }).click(); const button = page.getByRole('button', { name: `${action} Seminar room`, exact: true }); await visible(button); await button.click();

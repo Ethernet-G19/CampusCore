@@ -1,5 +1,9 @@
 # T8A–T8B master integration verification — December 16, 2026
 
+Historical baseline: 833 checks passed on December 16. See the [Main Rep review
+verification](T8B_MAIN_REP_VERIFICATION.md) for the subsequent permission change and its independent results.
+
+
 ## Outcome and Git boundary
 
 Facility Booking now uses the merged T8A WorkspaceShell. Real browser, Spring Boot,

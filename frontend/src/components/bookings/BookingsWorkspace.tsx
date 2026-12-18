@@ -144,6 +144,9 @@ export default function BookingsWorkspace() {
           <button disabled={!selected?.active || !canRequestBookings(session) || !isBookingDate(date)} onClick={() => selected && setRequesting(selected)} className="mt-5 w-full rounded-xl bg-[#007E9B] px-4 py-3.5 text-sm font-semibold text-white disabled:opacity-40">Request this space</button>
         </aside>
       </div> : <section aria-labelledby="bookings-list-title" className="min-w-0"><h2 id="bookings-list-title" className="mb-5 text-xl font-bold">{visibleTab === 'queue' ? 'Requests awaiting review' : 'My bookings'}</h2>
+        {visibleTab === 'queue' && session?.role === 'MAIN_REP' && <p className="mb-4 text-sm text-slate-500">{!queueLoading && !errors.queue && queue.length === 0
+          ? 'There are no other requests awaiting review in your faculty.'
+          : 'Review other people’s requests for facilities in your faculty.'} Your own requests appear in My bookings.</p>}
         {(visibleTab === 'mine' ? loading : queueLoading) ? <p role="status" className="rounded-2xl bg-white p-8 text-slate-500">Loading bookings…</p>
           : (visibleTab === 'mine' ? errors.mine : errors.queue) ? <Failure failure={(visibleTab === 'mine' ? errors.mine : errors.queue)!} retry={refresh} />
             : <BookingList bookings={visibleTab === 'mine' ? mine : queue} reviewing={visibleTab === 'queue'} busy={acting || !session} zone={zone} onAction={act} />}

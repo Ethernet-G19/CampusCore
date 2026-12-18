@@ -6,6 +6,8 @@ import com.campuscore.backend.entity.Facility;
 import com.campuscore.backend.entity.FacilityBooking;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.BookingStatus;
+import com.campuscore.backend.enums.Role;
+import org.springframework.security.access.AccessDeniedException;
 import com.campuscore.backend.exception.BookingValidationException;
 import com.campuscore.backend.exception.InvalidOperationException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
@@ -66,10 +68,15 @@ public class BookingService {
     @Transactional(readOnly = true)
     public List<BookingResponseDto> pending(String email) {
         User actor = access.actor(email);
-        access.requireManager(actor);
-        List<FacilityBooking> result = access.isGlobal(actor)
-                ? bookings.findByStatusOrderByCreatedAtAscIdAsc(BookingStatus.PENDING)
-                : bookings.findByStatusAndFacility_Faculty_IdOrderByCreatedAtAscIdAsc(BookingStatus.PENDING, access.facultyId(actor));
+        access.requireReviewer(actor);
+        List<FacilityBooking> result;
+        if (access.isGlobal(actor)) {
+            result = bookings.findByStatusOrderByCreatedAtAscIdAsc(BookingStatus.PENDING);
+        } else if (actor.getRole() == Role.MAIN_REP) {
+            result = bookings.findPendingForOtherRequesters(access.facultyId(actor), actor.getId());
+        } else {
+            result = bookings.findByStatusAndFacility_Faculty_IdOrderByCreatedAtAscIdAsc(BookingStatus.PENDING, access.facultyId(actor));
+        }
         return result.stream().map(BookingResponseDto::forReview).toList();
     }
 
@@ -78,8 +85,11 @@ public class BookingService {
 
     private BookingResponseDto review(UUID id, String email, BookingStatus decision) {
         User actor = access.actor(email);
-        access.requireManager(actor);
+        access.requireReviewer(actor);
         FacilityBooking booking = lockBooking(id, actor);
+        if (actor.getRole() == Role.MAIN_REP && actor.getId().equals(booking.getRequester().getId())) {
+            throw new AccessDeniedException("You cannot review your own booking");
+        }
         rules.requireTransition(booking.getStatus(), decision);
         if (decision == BookingStatus.APPROVED) {
             requireActive(booking.getFacility());

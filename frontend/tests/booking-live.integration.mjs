@@ -198,6 +198,18 @@ try {
     const actor = pages[key];
     assert.equal((await call(actor, '/api/facilities', 'POST', { name: 'Forbidden', location: 'A', capacity: 2, facultyId: fixtures.facultyA.id })).status, 403);
     assert.equal((await call(actor, `/api/facilities/${adminRoom.id}`, 'PATCH', { capacity: 99 })).status, 403);
+    if (key === 'main') {
+      const own = await pending(adminRoom, 'Main Rep own request', range(16), actor);
+      const queue = await call(actor, '/api/bookings/pending');
+      assert.equal(queue.status, 200);
+      assert.ok(!queue.data.some(row => row.id === own.id));
+      await action(actor, own, 'approve', 403);
+      await action(actor, own, 'reject', 403);
+      const mine = await call(actor, '/api/bookings/me');
+      assert.equal(mine.data.find(row => row.id === own.id)?.status, 'PENDING');
+      await action(actor, own, 'cancel');
+      return;
+    }
     assert.equal((await call(actor, '/api/bookings/pending')).status, 403);
     const id = randomUUID(); assert.equal((await call(actor, `/api/bookings/${id}/approve`, 'PATCH')).status, 403);
     assert.equal((await call(actor, `/api/bookings/${id}/reject`, 'PATCH')).status, 403);
@@ -353,7 +365,7 @@ try {
       await page.setViewportSize({ width, height: width < 500 ? 900 : 1080 }); await gotoBookings(actor);
       await page.locator('header').getByText('Loading profile…', { exact: true }).waitFor({ state: 'hidden' });
       assert.equal(await page.locator('main').count(), 1); assert.equal(await page.locator('header').count(), 1);
-      assert.equal(await page.getByRole('button', { name: /Approval queue/ }).count(), ['system', 'facultyA'].includes(key) ? 1 : 0);
+      assert.equal(await page.getByRole('button', { name: /Approval queue/ }).count(), ['system', 'facultyA', 'main'].includes(key) ? 1 : 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const catalogue = await page.locator('section[aria-labelledby="catalogue-title"]').boundingBox();
       const availability = await page.locator('aside[aria-labelledby="availability-title"]').boundingBox();
@@ -380,6 +392,27 @@ try {
       const modal = await page.getByRole('dialog', { name: /./ }).boundingBox();
       assert.ok(modal.y >= 0 && modal.y + modal.height <= page.viewportSize().height + 1);
       await page.keyboard.press('Escape'); assert.equal(await page.getByRole('button', { name: 'Request this space', exact: true }).evaluate(el => el === document.activeElement), true);
+    });
+  }
+  for (const [index, width] of [320, 375, 768, 1024, 1280, 1440, 1920].entries()) {
+    await check(`MAIN_REP_REVIEW_${width}`, 'Review another requester in the responsive queue', async () => {
+      const actor = pages.main;
+      const page = actor.page;
+      await page.setViewportSize({ width, height: width < 500 ? 900 : 1080 });
+      const booking = await pending(adminRoom, `Study session for width ${width}`, range(20 + index));
+      await gotoBookings(actor);
+      await page.getByRole('button', { name: /Approval queue/ }).click();
+      const card = page.locator('article').filter({ hasText: booking.purpose });
+      await card.getByText('T8B student.a', { exact: true }).waitFor();
+      const verb = index % 2 ? 'reject' : 'approve';
+      const decision = card.getByRole('button', { name: new RegExp('^' + (verb === 'approve' ? 'Approve' : 'Reject')) });
+      await decision.scrollIntoViewIfNeeded();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: path.join(evidence, `main-rep-review-${width}.png`) });
+      const changed = page.waitForResponse(res => new URL(res.url()).pathname === `/api/bookings/${booking.id}/${verb}`);
+      await decision.click();
+      assert.equal((await changed).status(), 200);
+      assert.equal(sql(`SELECT status FROM facility_bookings WHERE id=${quote(booking.id)};`), verb === 'approve' ? 'APPROVED' : 'REJECTED');
     });
   }
   await check('SHELL_REFRESH_CONCURRENCY', 'Real simultaneous shell/booking expiry uses one renewal and preserves cookies', async () => {

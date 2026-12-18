@@ -25,7 +25,7 @@ function positiveRange(start: unknown, end: unknown): start is string {
 }
 export function parseBookingSession(v: unknown): BookingSession | null { return parseNoticeSession(v); }
 export function canReviewBookings(v: BookingSession | null): boolean {
-  return !!v && (v.role === 'SYSTEM_ADMIN' || v.role === 'FACULTY_ADMIN' && v.facultyId !== null);
+  return !!v && (v.role === 'SYSTEM_ADMIN' || (v.role === 'FACULTY_ADMIN' || v.role === 'MAIN_REP') && v.facultyId !== null);
 }
 export function canRequestBookings(v: BookingSession | null): boolean { return !!v && (v.role === 'SYSTEM_ADMIN' || v.facultyId !== null); }
 export function isExpiredPendingBooking(v: Booking, now = Date.now()): boolean {

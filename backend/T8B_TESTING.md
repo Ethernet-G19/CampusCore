@@ -1,6 +1,8 @@
 # T8B backend verification
 
-**Current: [T8A–T8B master integration — December 16, 2026](../docs/T8B_MASTER_INTEGRATION_VERIFICATION.md).**
+Current booking review permissions and reproduction steps are in the [Main Rep verification record](../docs/T8B_MAIN_REP_VERIFICATION.md).
+
+**Historical baseline: [T8A–T8B master integration — December 16, 2026](../docs/T8B_MASTER_INTEGRATION_VERIFICATION.md).**
 398 backend, 239 frontend unit, 54 fixture UI, 79 real booking full-stack,
 31 workspace and 23 Noticeboard checks passed with zero failures/skips.
 The shared shell is now integrated; earlier implementation/environment statements
@@ -18,19 +20,19 @@ For the subsequent frontend implementation, backend review correction, and curre
 test results, see [Facility booking UI and verification](../frontend/BOOKINGS_UI.md).
 The results below record the earlier backend checkpoint.
 
-Issue #40 backend implements the team-approved role matrix and Flyway V8. The
-services and all ten endpoints are verified against a new disposable PostgreSQL
-database. UI and same-origin proxy integration remain separate work; shell
-integration waits for T8A to merge.
-
 ## Permissions and booking behavior
 
-| Role | Facility management and booking review | Browse and request | Cancellation |
-| --- | --- | --- | --- |
-| SYSTEM_ADMIN | All faculties | All faculties | Own eligible bookings |
-| FACULTY_ADMIN | Own faculty | Own faculty | Own eligible bookings |
-| MAIN_REP and SUB_REP | Denied | Own faculty | Own eligible bookings |
-| STUDENT | Denied | Own faculty | Own eligible bookings |
+| Role | Create/edit facilities | Pending queue and decisions | Browse/request | Cancel |
+| --- | --- | --- | --- | --- |
+| SYSTEM_ADMIN | Global | Global, including own | Global | Own eligible |
+| FACULTY_ADMIN | Own faculty | Own faculty, including own | Own faculty | Own eligible |
+| MAIN_REP | Denied | Others’ requests for own faculty’s facilities, across degrees and batches | Own faculty | Own eligible |
+| SUB_REP | Denied | Denied | Own faculty | Own eligible |
+| STUDENT | Denied | Denied | Own faculty | Own eligible |
+
+Main Rep review requires a current faculty, degree and batch with matching academic hierarchy.
+Missing or inconsistent assignments and direct self-review return 403. Foreign booking
+IDs return 404 for otherwise authorized faculty-scoped reviewers. Own requests remain in My Bookings.
 
 Spring Security restricts the endpoint methods. Services independently reload the
 active account and enforce faculty scope and ownership. An unassigned account
@@ -72,7 +74,7 @@ filter. This backend change does not change browser token handling.
 | POST /bookings | Request with facilityId, startTime, endTime and purpose; always starts PENDING |
 | GET /bookings/me | Authenticated requester's bookings within authorized faculty scope |
 | PATCH /bookings/{id}/cancel | Cancel own eligible booking |
-| GET /bookings/pending | Authorized administrator's pending queue |
+| GET /bookings/pending | Pending bookings in reviewer scope, excluding the Main Rep’s own requests |
 | PATCH /bookings/{id}/approve | Approve after transition, time, active-facility and overlap rechecks |
 | PATCH /bookings/{id}/reject | Reject a pending request |
 

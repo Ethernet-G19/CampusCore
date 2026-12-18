@@ -168,7 +168,7 @@ test('local time input rejects nonexistent DST times and round-trips valid local
   } finally { if (old === undefined) delete process.env.TZ; else process.env.TZ = old; }
 });
 for (const role of ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP', 'STUDENT']) test(`live context controls ${role} review affordance`, () => {
-  const c = modules()('src/lib/booking-contract.ts'); assert.equal(c.canReviewBookings({ ...session, role }), ['SYSTEM_ADMIN', 'FACULTY_ADMIN'].includes(role));
+  const c = modules()('src/lib/booking-contract.ts'); assert.equal(c.canReviewBookings({ ...session, role }), ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP'].includes(role));
   assert.equal(c.canReviewBookings({ ...session, role: 'FACULTY_ADMIN', facultyId: null, facultyName: null }), false);
 });
 test('service renews once, retries once, and never supplies a browser Bearer header', async () => {

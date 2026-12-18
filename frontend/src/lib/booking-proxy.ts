@@ -8,7 +8,7 @@ type Operation = 'catalogue' | 'createFacility' | 'updateFacility' | 'availabili
 const safeMessages = new Set(['The facility already has an approved booking in this time range', 'Booking status transition is not allowed',
   'Bookings cannot be cancelled once they have started', 'This facility is not accepting bookings',
   'Only the requester can cancel this booking', 'Your account is not assigned to a faculty',
-  'You cannot access facilities or bookings outside your faculty', 'Only administrators may manage facilities or review bookings',
+  'You cannot access facilities or bookings outside your faculty', 'Only administrators may manage facilities', 'Your academic assignment does not permit booking review', 'You cannot review your own booking',
   'Start time must be in the future', 'End time must be after start time', 'Selected date has no valid time in this zone']);
 export function bookingFailure(status: number, message?: string) {
   const defaults: Record<number, string> = { 400: 'Check the booking details before submitting.', 401: 'Please sign in again.',

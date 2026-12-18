@@ -24,6 +24,15 @@ public interface FacilityBookingRepository extends JpaRepository<FacilityBooking
     @EntityGraph(attributePaths = {"facility", "facility.faculty", "requester", "reviewer"})
     List<FacilityBooking> findByStatusOrderByCreatedAtAscIdAsc(BookingStatus status);
 
+    @EntityGraph(attributePaths = {"facility", "facility.faculty", "requester", "reviewer"})
+    @Query("""
+            select b from FacilityBooking b
+            where b.status = com.campuscore.backend.enums.BookingStatus.PENDING
+              and b.facility.faculty.id = :facultyId and b.requester.id <> :actorId
+            order by b.createdAt, b.id
+            """)
+    List<FacilityBooking> findPendingForOtherRequesters(@Param("facultyId") UUID facultyId, @Param("actorId") UUID actorId);
+
     // Scalar lookup avoids caching a stale managed booking before the facility lock is acquired.
     @Query("select b.facility.id from FacilityBooking b where b.id = :id")
     Optional<UUID> findFacilityIdByBookingId(@Param("id") UUID id);

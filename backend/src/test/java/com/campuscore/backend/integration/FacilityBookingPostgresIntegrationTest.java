@@ -1,6 +1,10 @@
 package com.campuscore.backend.integration;
 
 import com.campuscore.backend.dto.BookingRequestDto;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.Degree;
+import com.campuscore.backend.repository.BatchRepository;
+import com.campuscore.backend.repository.DegreeRepository;
 import com.campuscore.backend.entity.Facility;
 import com.campuscore.backend.entity.FacilityBooking;
 import com.campuscore.backend.entity.Faculty;
@@ -67,6 +71,8 @@ class FacilityBookingPostgresIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JwtService jwt;
+    @Autowired BatchRepository batches;
+    @Autowired DegreeRepository degrees;
     @Autowired FacultyRepository faculties;
     @Autowired FacilityRepository facilities;
     @Autowired FacilityBookingRepository bookings;
@@ -143,13 +149,18 @@ class FacilityBookingPostgresIntegrationTest {
 
     @ParameterizedTest @EnumSource(Role.class)
     void approvalAndRejectionCheckEveryRole(Role role) throws Exception {
+        if (role == Role.MAIN_REP) {
+            User reviewer = actors.get(role);
+            assertNotEquals(reviewer.getDegree().getId(), otherStudent.getDegree().getId());
+            assertNotEquals(reviewer.getBatch().getId(), otherStudent.getBatch().getId());
+        }
         for (String action : List.of("approve", "reject")) {
             UUID id = pending(roomA, otherStudent, start, end);
-            change(actors.get(role), id, action).andExpect(status().is(manager(role) ? 200 : 403));
-            assertEquals(manager(role) ? (action.equals("approve") ? BookingStatus.APPROVED : BookingStatus.REJECTED)
+            change(actors.get(role), id, action).andExpect(status().is(reviewer(role) ? 200 : 403));
+            assertEquals(reviewer(role) ? (action.equals("approve") ? BookingStatus.APPROVED : BookingStatus.REJECTED)
                     : BookingStatus.PENDING, bookings.findById(id).orElseThrow().getStatus());
             // Release the approved slot so this test's next iteration remains independent.
-            if (manager(role) && action.equals("approve")) change(otherStudent, id, "cancel").andExpect(status().isOk());
+            if (reviewer(role) && action.equals("approve")) change(otherStudent, id, "cancel").andExpect(status().isOk());
         }
     }
 
@@ -159,7 +170,8 @@ class FacilityBookingPostgresIntegrationTest {
         for (String action : List.of("approve", "reject")) {
             UUID id = pending(roomB, requesterB, start, end);
             change(actors.get(role), id, action)
-                    .andExpect(status().is(role == Role.SYSTEM_ADMIN ? 200 : role == Role.FACULTY_ADMIN ? 404 : 403));
+                    .andExpect(status().is(role == Role.SYSTEM_ADMIN ? 200 : reviewer(role) ? 404 : 403));
+            if (role != Role.SYSTEM_ADMIN) assertUnreviewed(id);
             if (role == Role.SYSTEM_ADMIN && action.equals("approve")) {
                 change(requesterB, id, "cancel").andExpect(status().isOk());
             }
@@ -171,8 +183,8 @@ class FacilityBookingPostgresIntegrationTest {
         UUID own = pending(roomA, otherStudent, start, end);
         UUID foreign = pending(roomB, account(Role.STUDENT, facultyB), start, end);
         var result = mvc.perform(get("/api/v1/bookings/pending").header("Authorization", bearer(actors.get(role))))
-                .andExpect(status().is(manager(role) ? 200 : 403));
-        if (manager(role)) {
+                .andExpect(status().is(reviewer(role) ? 200 : 403));
+        if (reviewer(role)) {
             List<String> ids = ids(result.andReturn().getResponse().getContentAsString());
             assertTrue(ids.contains(own.toString()));
             assertEquals(role == Role.SYSTEM_ADMIN, ids.contains(foreign.toString()));
@@ -208,10 +220,12 @@ class FacilityBookingPostgresIntegrationTest {
     @Test
     void serviceAuthorizationCannotBeBypassedByCallingItDirectly() {
         UUID id = pending(roomA, otherStudent, start, end);
-        for (Role role : List.of(Role.MAIN_REP, Role.SUB_REP, Role.STUDENT)) {
+        for (Role role : List.of(Role.SUB_REP, Role.STUDENT)) {
             assertThrows(AccessDeniedException.class, () -> bookingService.approve(id, actors.get(role).getEmail()));
             assertThrows(AccessDeniedException.class, () -> bookingService.reject(id, actors.get(role).getEmail()));
             assertThrows(AccessDeniedException.class, () -> bookingService.pending(actors.get(role).getEmail()));
+        }
+        for (Role role : List.of(Role.MAIN_REP, Role.SUB_REP, Role.STUDENT)) {
             assertThrows(AccessDeniedException.class, () -> facilityService.create(
                     new com.campuscore.backend.dto.FacilityRequestDto("Room", "A", null, 12, facultyA.getId()), actors.get(role).getEmail()));
         }
@@ -369,7 +383,7 @@ class FacilityBookingPostgresIntegrationTest {
         try (var workers = Executors.newFixedThreadPool(2)) {
             var tasks = List.of(first, second).stream().map(id -> workers.submit(() -> {
                 barrier.await(5, TimeUnit.SECONDS);
-                return change(actors.get(Role.FACULTY_ADMIN), id, "approve").andReturn().getResponse();
+                return change(actors.get(id.equals(first) ? Role.MAIN_REP : Role.FACULTY_ADMIN), id, "approve").andReturn().getResponse();
             })).toList();
             List<Integer> statuses = new ArrayList<>();
             for (var task : tasks) {
@@ -469,7 +483,7 @@ class FacilityBookingPostgresIntegrationTest {
         otherStudent.setFirstName("  Amal  "); otherStudent.setLastName("Perera"); users.saveAndFlush(otherStudent);
         UUID id = pending(roomA, otherStudent, start, end);
         User foreignAdmin = account(Role.FACULTY_ADMIN, facultyB);
-        for (Role role : List.of(Role.SYSTEM_ADMIN, Role.FACULTY_ADMIN)) {
+        for (Role role : List.of(Role.SYSTEM_ADMIN, Role.FACULTY_ADMIN, Role.MAIN_REP)) {
             String output = mvc.perform(get("/api/v1/bookings/pending").header("Authorization", bearer(actors.get(role))))
                     .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             JsonNode row = null;
@@ -481,7 +495,7 @@ class FacilityBookingPostgresIntegrationTest {
         String foreign = mvc.perform(get("/api/v1/bookings/pending").header("Authorization", bearer(foreignAdmin)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertFalse(foreign.contains(id.toString())); assertFalse(foreign.contains("Amal Perera"));
-        for (Role role : List.of(Role.MAIN_REP, Role.SUB_REP, Role.STUDENT)) {
+        for (Role role : List.of(Role.SUB_REP, Role.STUDENT)) {
             mvc.perform(get("/api/v1/bookings/pending").header("Authorization", bearer(actors.get(role))))
                     .andExpect(status().isForbidden());
         }
@@ -500,10 +514,70 @@ class FacilityBookingPostgresIntegrationTest {
                 .andExpect(jsonPath("$.requesterName").doesNotExist());
     }
 
+    @ParameterizedTest @EnumSource(value = Role.class, names = {"SYSTEM_ADMIN", "FACULTY_ADMIN"})
+    void administratorsRetainReviewOfTheirOwnRequests(Role role) throws Exception {
+        User admin = actors.get(role);
+        for (String action : List.of("approve", "reject")) {
+            UUID id = pending(roomA, admin, start, end);
+            assertTrue(ids(mvc.perform(get("/api/v1/bookings/pending").header("Authorization", bearer(admin)))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).contains(id.toString()));
+            change(admin, id, action).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void mainRepCannotReviewOwnBookingEvenThroughDirectServiceCalls() throws Exception {
+        User actor = actors.get(Role.MAIN_REP);
+        UUID own = pending(roomA, actor, start, end);
+        assertFalse(ids(mvc.perform(get("/api/v1/bookings/pending").header("Authorization", bearer(actor)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).contains(own.toString()));
+        assertTrue(ids(mvc.perform(get("/api/v1/bookings/me").header("Authorization", bearer(actor)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).contains(own.toString()));
+        assertThrows(AccessDeniedException.class, () -> bookingService.approve(own, actor.getEmail()));
+        assertThrows(AccessDeniedException.class, () -> bookingService.reject(own, actor.getEmail()));
+        for (String action : List.of("approve", "reject")) change(actor, own, action).andExpect(status().isForbidden());
+        assertUnreviewed(own);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing faculty", "missing degree", "missing batch", "different degree", "different faculty"})
+    void invalidMainRepAssignmentDeniesQueueAndBothDecisions(String scenario) throws Exception {
+        User actor = actors.get(Role.MAIN_REP);
+        String token = bearer(actor);
+        switch (scenario) {
+            case "missing faculty" -> actor.setFaculty(null);
+            case "missing degree" -> actor.setDegree(null);
+            case "missing batch" -> actor.setBatch(null);
+            case "different degree" -> actor.setDegree(otherStudent.getDegree());
+            case "different faculty" -> actor.setFaculty(facultyB);
+            default -> throw new AssertionError(scenario);
+        }
+        users.saveAndFlush(actor);
+        UUID id = pending(roomA, otherStudent, start, end);
+        mvc.perform(get("/api/v1/bookings/pending").header("Authorization", token)).andExpect(status().isForbidden());
+        for (String action : List.of("approve", "reject")) {
+            mvc.perform(patch("/api/v1/bookings/" + id + "/" + action).header("Authorization", token))
+                    .andExpect(status().isForbidden());
+        }
+        assertUnreviewed(id);
+    }
+
+    private void assertUnreviewed(UUID id) {
+        FacilityBooking booking = bookings.findById(id).orElseThrow();
+        assertEquals(BookingStatus.PENDING, booking.getStatus());
+        assertNull(booking.getReviewer());
+        assertNull(booking.getReviewedAt());
+    }
+
     private User account(Role role, Faculty faculty) {
         User user = new User();
         user.setEmail(UUID.randomUUID() + "@t8b.test"); user.setFirstName("T8B"); user.setLastName(role.name());
         user.setRole(role); user.setFaculty(faculty); user.setActivated(true);
+        if (faculty != null && (role == Role.MAIN_REP || role == Role.STUDENT)) {
+            Degree degree = degrees.saveAndFlush(new Degree("Degree " + UUID.randomUUID(), faculty));
+            user.setDegree(degree);
+            user.setBatch(batches.saveAndFlush(new Batch("Batch", "2026", degree)));
+        }
         return users.saveAndFlush(user);
     }
     private UUID pending(Facility facility, User requester, Instant begin, Instant finish) {
@@ -511,6 +585,7 @@ class FacilityBookingPostgresIntegrationTest {
                 finish.truncatedTo(ChronoUnit.MICROS), "Private study purpose")).getId();
     }
     private String bearer(User actor) { return "Bearer " + jwt.generateToken(actor); }
+    private boolean reviewer(Role role) { return manager(role) || role == Role.MAIN_REP; }
     private boolean manager(Role role) { return role == Role.SYSTEM_ADMIN || role == Role.FACULTY_ADMIN; }
     private ResultActions change(User actor, UUID id, String action) throws Exception {
         return mvc.perform(patch("/api/v1/bookings/" + id + "/" + action).header("Authorization", bearer(actor)));

@@ -32,8 +32,24 @@ public class BookingAccessPolicy {
     }
 
     public void requireManager(User actor) {
-        if (!isManager(actor)) throw new AccessDeniedException("Only administrators may manage facilities or review bookings");
+        if (!isManager(actor)) throw new AccessDeniedException("Only administrators may manage facilities");
         if (!isGlobal(actor)) facultyId(actor);
+    }
+
+    public void requireReviewer(User actor) {
+        if (isManager(actor)) {
+            if (!isGlobal(actor)) facultyId(actor);
+            return;
+        }
+        if (actor.getRole() != Role.MAIN_REP) throw new AccessDeniedException("Booking review is not permitted");
+        UUID faculty = facultyId(actor);
+        var batch = actor.getBatch();
+        var degree = actor.getDegree();
+        if (batch == null || degree == null || batch.getDegree() == null
+                || !degree.getId().equals(batch.getDegree().getId())
+                || degree.getFaculty() == null || !faculty.equals(degree.getFaculty().getId())) {
+            throw new AccessDeniedException("Your academic assignment does not permit booking review");
+        }
     }
 
     public UUID facultyId(User actor) {
