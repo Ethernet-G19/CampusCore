@@ -62,7 +62,7 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.BATCH
                    AND n.faculty.id = :facultyId AND n.batchNumber = :batchNumber)
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.DEGREE_BATCH
-    AND (n.batch.id = :batchId
+    AND n.faculty.id = :facultyId AND (n.batch.id = :batchId
          OR (:mainRep = true AND n.faculty.id = :facultyId
              AND n.batch.id IN (SELECT b.id FROM Batch b WHERE b.batchNumber = :batchNumber))))
             ORDER BY n.createdAt DESC
@@ -82,7 +82,7 @@ public interface NoticeRepository extends JpaRepository<Notice, UUID> {
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.BATCH
                    AND n.faculty.id = :facultyId AND n.batchNumber = :batchNumber)
                OR (n.audience = com.campuscore.backend.enums.NoticeAudience.DEGREE_BATCH
-    AND (n.batch.id = :batchId
+    AND n.faculty.id = :facultyId AND (n.batch.id = :batchId
          OR (:mainRep = true AND n.faculty.id = :facultyId
              AND n.batch.id IN (SELECT b.id FROM Batch b WHERE b.batchNumber = :batchNumber)))))
             ORDER BY n.createdAt DESC

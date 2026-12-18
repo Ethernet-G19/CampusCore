@@ -9,6 +9,7 @@ import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.NoticeAudience;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.repository.BatchRepository;
+import com.campuscore.backend.repository.DegreeRepository;
 import com.campuscore.backend.repository.FacultyRepository;
 import com.campuscore.backend.repository.NoticeRepository;
 import com.campuscore.backend.repository.PollOptionRepository;
@@ -33,6 +34,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.persistence.EntityManager;
 import javax.sql.DataSource;
 import java.net.URI;
 import java.security.SecureRandom;
@@ -132,6 +134,8 @@ class PollPostgresIntegrationTest {
     @Autowired private JwtService jwt;
     @Autowired private ObjectMapper json;
     @Autowired private DataSource dataSource;
+    @Autowired private EntityManager em;
+    @Autowired private DegreeRepository degreeRepository;
 
     private record PollFixture(Poll poll, PollOption yes, PollOption no) { }
 
@@ -488,6 +492,49 @@ class PollPostgresIntegrationTest {
         deleteNotice(peer, noticeId).andExpect(status().isNoContent());
 
         assertNoticeFullyGone(cohort);
+    }
+
+    // ---------- historical faculty isolation ----------
+
+    /** An admin later moves the AI degree to faculty B. Notices already published stay stamped faculty A. */
+    private void moveAiDegreeToFacultyB() {
+        UUID degreeId = jdbc.queryForObject("SELECT degree_id FROM batches WHERE id = ?", UUID.class, aiB24);
+        var degree = degreeRepository.findById(degreeId).orElseThrow();
+        degree.setFaculty(faculties.findById(facultyB.getId()).orElseThrow());
+        degreeRepository.saveAndFlush(degree);
+    }
+
+    @Test
+    void degreeNoticeStaysInItsStoredFacultyAfterTheDegreeMoves() throws Exception {
+        moveAiDegreeToFacultyB();
+        UUID noticeId = aiOnly.poll().getNotice().getId();
+        UUID pollId = aiOnly.poll().getId();
+
+        for (Role role : List.of(Role.STUDENT, Role.SUB_REP, Role.MAIN_REP)) {
+            User moved = account(role, facultyB, aiB24);
+            vote(moved, pollId, aiOnly.yes().getId()).andExpect(status().isNotFound());
+            results(moved, pollId).andExpect(status().isNotFound());
+            close(moved, pollId).andExpect(status().isNotFound());
+            if (role != Role.STUDENT) {
+                deleteNotice(moved, noticeId).andExpect(status().isNotFound());
+            }
+        }
+        for (boolean mainRep : new boolean[]{false, true}) {
+            List<UUID> feed = notices.findVisibleToBatchMember(facultyB.getId(), "B24", aiB24, mainRep)
+                    .stream().map(Notice::getId).toList();
+            assertFalse(feed.contains(noticeId), "feed leaked a notice stamped with another faculty");
+        }
+        assertNoticeUntouched(aiOnly, 0);
+    }
+
+    @Test
+    void facultyAdminOfTheStoredFacultyKeepsOversightAfterTheDegreeMoves() throws Exception {
+        moveAiDegreeToFacultyB();
+        User facultyAdminA = account(Role.FACULTY_ADMIN, facultyA, null);
+
+        close(facultyAdminA, aiOnly.poll().getId()).andExpect(status().isOk());
+
+        assertEquals(1, rows("polls", "id", aiOnly.poll().getId()));
     }
 
     // ---------- helpers ----------

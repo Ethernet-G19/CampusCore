@@ -33,6 +33,7 @@ public final class NoticeVisibility {
             && sameFaculty(actor, notice) && sameBatchNumber(actor, notice);
 case DEGREE_BATCH:
     return AccountScope.consistentBatch(actor) != null
+            && sameFaculty(actor, notice)
             && (sameBatchRow(actor, notice) || mainRepSeesCohortDegree(actor, notice));
             default:
                 return false;

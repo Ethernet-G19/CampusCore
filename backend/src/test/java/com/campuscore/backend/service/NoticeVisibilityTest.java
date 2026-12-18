@@ -104,6 +104,28 @@ class NoticeVisibilityTest {
     }
 
 
+    @Test
+    void degreeNoticeStaysInItsStoredFacultyAfterTheHierarchyChanges() {
+        Faculty storedFaculty = new Faculty(UUID.randomUUID(), "Stored faculty");
+        Faculty newFaculty = new Faculty(UUID.randomUUID(), "New faculty");
+        // The degree was moved to newFaculty after the notice was published for storedFaculty.
+        Batch movedBatch = batch(newFaculty, "AI", "B24");
+        Notice degreeNotice = notice(NoticeAudience.DEGREE_BATCH, storedFaculty, null, movedBatch);
+        for (Role role : java.util.List.of(Role.STUDENT, Role.SUB_REP, Role.MAIN_REP)) {
+            assertFalse(isVisibleTo(user(role, newFaculty, movedBatch), degreeNotice), role.name());
+        }
+        assertTrue(isVisibleTo(user(Role.SYSTEM_ADMIN, null, null), degreeNotice));
+    }
+
+    @Test
+    void degreeNoticeRemainsVisibleToItsOwnBatchInItsStoredFaculty() {
+        Faculty faculty = new Faculty(UUID.randomUUID(), "Faculty");
+        Batch batch = batch(faculty, "AI", "B24");
+        Notice degreeNotice = notice(NoticeAudience.DEGREE_BATCH, faculty, null, batch);
+        for (Role role : java.util.List.of(Role.STUDENT, Role.SUB_REP, Role.MAIN_REP)) {
+            assertTrue(isVisibleTo(user(role, faculty, batch), degreeNotice), role.name());
+        }
+    }
     private Notice notice(NoticeAudience audience, Faculty faculty, String batchNumber, Batch batch) {
         Notice notice = new Notice();
         notice.setId(UUID.randomUUID());
