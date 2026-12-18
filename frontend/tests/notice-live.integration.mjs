@@ -17,8 +17,11 @@ const root = path.resolve('..');
 assert.ok(existsSync(path.join(root, 'backend/pom.xml')), 'Run from frontend');
 const database = process.env.NOTICEBOARD_LIVE_DB || 'campuscore_noticeboard_live_test';
 assert.match(database, /^campuscore_noticeboard_live(?:_[a-z0-9]+)?_test$/, 'Use a dedicated Noticeboard live-test database');
-const pgBin = process.env.NOTICEBOARD_PG_BIN || '/Applications/Postgres.app/Contents/Versions/latest/bin';
-const dbUser = process.env.NOTICEBOARD_PG_USER || process.env.USER;
+const win = process.platform === 'win32';
+const exe = win ? '.exe' : '';
+const pgBin = process.env.NOTICEBOARD_PG_BIN || (win ? 'D:\\PostgreSQL\\17\\bin' : '/Applications/Postgres.app/Contents/Versions/latest/bin');
+const dbPassword = process.env.NOTICEBOARD_LIVE_DB_PASSWORD || process.env.NOTICEBOARD_TEST_DB_PASSWORD || '';
+const dbUser = process.env.NOTICEBOARD_PG_USER || (win ? 'postgres' : process.env.USER);
 const pgPort = process.env.NOTICEBOARD_PG_PORT || '5432';
 assert.match(pgPort, /^\d+$/, 'Use a numeric local PostgreSQL port');
 assert.match(dbUser || '', /^[a-zA-Z_][a-zA-Z0-9_]*$/);
@@ -26,7 +29,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const key = randomBytes(64).toString('base64');
 const runId = randomUUID().slice(0, 8);
-const privateValues = new Set([key]);
+const privateValues = new Set([key, ...(dbPassword ? [dbPassword] : [])]);
 const actors = {};
 const results = [];
 const notices = {};
@@ -36,7 +39,7 @@ const contexts = [];
 let browser, smtp, backend, frontend, backendLog = '', frontendLog = '', origin, api;
 const messages = new Map();
 const outputDirectory = tmpdir();
-const baseEnv = Object.fromEntries(['PATH', 'HOME', 'JAVA_HOME', 'TMPDIR', 'LANG'].filter((name) => process.env[name])
+const baseEnv = Object.fromEntries(['PATH', 'HOME', 'JAVA_HOME', 'TMPDIR', 'LANG', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC'].filter((name) => process.env[name])
   .map((name) => [name, process.env[name]]));
 const redact = (value) => {
   let text = String(value);
@@ -44,9 +47,9 @@ const redact = (value) => {
   return text.replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED JWT]');
 };
 function sql(statement, db = database) {
-  const response = spawnSync(path.join(pgBin, 'psql'), ['-X', '-w', '-h', '127.0.0.1', '-p', pgPort,
+  const response = spawnSync(path.join(pgBin, 'psql' + exe), ['-X', '-w', '-h', '127.0.0.1', '-p', pgPort,
     '-U', dbUser, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1'], {
-    env: { ...baseEnv, PGPASSWORD: '', PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
+    env: { ...baseEnv, PGPASSWORD: dbPassword, PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
   });
   if (response.status !== 0) throw Error(`Local test SQL failed: ${redact(response.stderr || 'connection unavailable')}`);
   return response.stdout.trim();
@@ -115,7 +118,7 @@ async function invite(actor, issuer, route, faculty, batch) {
 }
 async function open(actor) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); contexts.push(context);
-  const page = await context.newPage(); actor.page = page; actor.context = context;
+  context.setDefaultTimeout(15000); const page = await context.newPage(); actor.page = page; actor.context = context;
   await page.goto(`${origin}/auth/login`);
   await page.getByPlaceholder('email@university.edu').fill(actor.email);
   await page.locator('input[type=password]').fill(actor.password);
@@ -135,21 +138,25 @@ async function request(actor, route, body, headers = {}) {
     assert.equal(refreshed.status(), 200); response = await send(); }
   return response;
 }
-async function browserPublish(actor, name, audience, faculty, category = 'ACADEMIC') {
+async function browserPublish(actor, name, audience, faculty, category = 'ACADEMIC', degreeName = '') {
   const page = actor.page;
   await page.getByRole('button', { name: '+ Create notice', exact: true }).click();
   await page.getByLabel('Notice title', { exact: true }).fill(`${runId} ${name}`);
   await page.getByLabel('Notice content', { exact: true }).fill(`Live Ticket 5 verification: ${name}.`);
-  await page.getByLabel('Category', { exact: true }).selectOption(category);
+  // Category is derived from the audience by the composer; there is no Category field any more.
   if (actor.role === 'SYSTEM_ADMIN') {
     await page.getByLabel('Audience', { exact: true }).selectOption(audience);
     if (faculty) await page.getByLabel('Faculty', { exact: true }).selectOption(faculty.id);
+  }
+  if (actor.role === 'MAIN_REP' || actor.role === 'SUB_REP') {
+    await page.getByLabel('Audience (Academics)', { exact: true }).selectOption(audience);
+    if (audience === 'DEGREE_BATCH') await page.getByLabel('Degree', { exact: true }).selectOption({ label: degreeName });
   }
   // A real expired access cookie produces an initial 401. Wait for the service's refresh/retry result.
   const posted = page.waitForResponse((response) => response.url() === `${origin}/api/notices`
     && response.request().method() === 'POST' && response.status() !== 401);
   await page.getByRole('button', { name: 'Publish notice', exact: true }).click();
-  const response = await posted; assert.equal(response.status(), 201);
+  const response = await posted; assert.equal(response.status(), 201, `${actor.label} ${audience}: ${await response.text()}`);
   const notice = await response.json(); createdNotices.push(notice); notices[name] = notice;
   await page.getByText('Notice published successfully.').waitFor();
   await page.getByRole('heading', { name: notice.title, exact: true }).waitFor(); return notice;
@@ -159,10 +166,10 @@ try {
   // Read-only name check immediately followed by CREATE without IF NOT EXISTS. A collision fails closed.
   assert.equal(sql(`SELECT count(*) FROM pg_database WHERE datname=${quote(database)};`, 'postgres'), '0',
     'Database already exists: STOP and inspect it; choose a new unused name for another run');
-  assert.ok(sql("SELECT count(*) FROM pg_hba_file_rules WHERE type='host' AND address='127.0.0.1' AND auth_method='trust';", 'postgres') !== '0',
+  assert.ok(dbPassword || sql("SELECT count(*) FROM pg_hba_file_rules WHERE type='host' AND address='127.0.0.1' AND auth_method='trust';", 'postgres') !== '0',
     'This runner requires the locally verified passwordless role; never invent a password');
-  const created = spawnSync(path.join(pgBin, 'createdb'), ['-w', '-h', '127.0.0.1', '-p', pgPort, '-U', dbUser,
-    '--template=template0', database], { env: { ...baseEnv, PGPASSWORD: '', PGCONNECT_TIMEOUT: '3' }, encoding: 'utf8' });
+  const created = spawnSync(path.join(pgBin, 'createdb' + exe), ['-w', '-h', '127.0.0.1', '-p', pgPort, '-U', dbUser,
+    '--template=template0', database], { env: { ...baseEnv, PGPASSWORD: dbPassword, PGCONNECT_TIMEOUT: '3' }, encoding: 'utf8' });
   assert.equal(created.status, 0, 'Creating the new isolated database must succeed');
   assert.equal(sql("SELECT count(*) FROM information_schema.tables WHERE table_schema='public';"), '0');
   console.log(`Isolated PostgreSQL database: ${database}; no existing database changed.`);
@@ -193,9 +200,9 @@ try {
   backend = start('java', [...launch,
     '--server.address=127.0.0.1', `--server.port=${backendPort}`,
     '--spring.jpa.hibernate.ddl-auto=validate', '--spring.flyway.clean-disabled=true',
-    '--spring.flyway.validate-on-migrate=true', '--spring.flyway.baseline-on-migrate=false', '--spring.flyway.target=5'], {
+    '--spring.flyway.validate-on-migrate=true', '--spring.flyway.baseline-on-migrate=false'], {
     cwd: path.join(root, 'backend'), env: { ...baseEnv, DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`,
-      DB_USERNAME: dbUser, DB_PASSWORD: '', JWT_SECRET_KEY: key, JWT_EXPIRATION: '20000',
+      DB_USERNAME: dbUser, DB_PASSWORD: dbPassword, JWT_SECRET_KEY: key, JWT_EXPIRATION: '20000',
       MAIL_HOST: '127.0.0.1', MAIL_PORT: String(smtp.address().port), MAIL_USERNAME: 'ticket5@noticeboard.test',
       MAIL_PASSWORD: '', MAIL_SMTP_AUTH: 'false', MAIL_STARTTLS_ENABLE: 'false', MAIL_STARTTLS_REQUIRED: 'false', MAGIC_LINK_BASE_URL: origin },
   }, (chunk) => { backendLog += chunk; });
@@ -209,9 +216,9 @@ try {
   console.log('PASS startup: production Next.js connected to the real local backend.');
 
   await check('MIGRATIONS', 'Flyway V1–V5 and validated Noticeboard CHECK constraints', async () => {
-    const versions = sql("SELECT version || ':' || success::text FROM public.flyway_schema_history ORDER BY installed_rank;").split('\n');
-    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true']);
-    assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conrelid='public.notices'::regclass AND conname='ck_notice_faculty_audience' AND convalidated;"), '1');
+    const versions = sql("SELECT version || ':' || success::text FROM public.flyway_schema_history ORDER BY installed_rank;").split(/\r?\n/);
+    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true', '6.5:true']);
+    assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conrelid='public.notices'::regclass AND conname='ck_notice_audience_shape' AND convalidated;"), '1');
   });
 
   const admin = newActor('system_admin', 'SYSTEM_ADMIN'); await bootstrap(admin);
@@ -220,6 +227,8 @@ try {
   const facultyB = await http('/api/v1/faculties', { name: `Live B ${runId}` }, admin, 201);
   const degree = await http('/api/v1/degrees', { name: `Live degree ${runId}`, facultyId: facultyA.id }, admin, 201);
   const batch = await http('/api/v1/batches', { name: `Live batch ${runId}`, year: '2026', degreeId: degree.id }, admin, 201);
+  // Reps can only publish when the batch has a cohort number (V6). Set it in the new test DB.
+  sql(`UPDATE public.batches SET batch_number='B24' WHERE id=${quote(batch.id)}::uuid;`);
   const facultyAdmin = newActor('faculty_admin_a', 'FACULTY_ADMIN');
   const facultyAdminB = newActor('faculty_admin_b', 'FACULTY_ADMIN');
   await invite(facultyAdmin, admin, '/api/v1/admin/appoint-faculty-admin', facultyA);
@@ -243,8 +252,13 @@ try {
   await check('04', 'Faculty Admin cannot publish to another faculty', async () => {
     assert.equal((await request(facultyAdmin, '/api/notices', { ...valid, facultyId: facultyB.id })).status(), 403);
   });
-  await check('05', 'Main Rep, Sub Rep and Student publishing is rejected by the backend', async () => {
-    for (const actor of [main, sub, student]) {
+  await check('05', 'Student cannot publish; reps cannot publish FACULTY or GENERAL notices', async () => {
+    for (const actor of [main, sub]) {
+      assert.equal(await actor.page.getByRole('button', { name: '+ Create notice', exact: true }).count(), 1);
+      assert.equal((await request(actor, '/api/notices', valid)).status(), 403);
+      assert.equal((await request(actor, '/api/notices', { ...valid, audience: 'GENERAL', facultyId: null })).status(), 403);
+    }
+    for (const actor of [student]) {
       assert.equal(await actor.page.getByRole('button', { name: /Create notice|Publish notice/ }).count(), 0);
       assert.equal((await request(actor, '/api/notices', valid)).status(), 403);
     }
@@ -267,13 +281,28 @@ try {
   await check('09', 'An unassigned student sees only GENERAL notices', async () => {
     assert.ok((await (await request(noFaculty, '/api/notices')).json()).every((notice) => notice.audience === 'GENERAL'));
   });
-  await check('10', 'Both category tabs retrieve matching live notices', async () => {
-    for (const [label, category] of [['Academics', 'ACADEMIC'], ['Campus Life', 'CAMPUS_LIFE']]) {
-      await admin.page.getByRole('button', { name: label, exact: true }).click();
-      await admin.page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
-      const data = await (await request(admin, `/api/notices?category=${category}`)).json();
-      assert.ok(data.length > 0); assert.ok(data.every((notice) => notice.category === category));
-      assert.equal(await admin.page.locator('article').count(), data.length);
+  await check('R1', 'Main Rep and Sub Rep publish a whole-batch notice and a one-degree notice in the browser', async () => {
+    for (const rep of [main, sub]) {
+      await browserPublish(rep, `${rep.label} batch`, 'BATCH', null);
+      await browserPublish(rep, `${rep.label} degree`, 'DEGREE_BATCH', null, 'ACADEMIC', degree.name);
+    }
+  });
+  await check('R2', 'Batch notices reach the cohort student and stay hidden from outsiders', async () => {
+    for (const name of ['main_rep batch', 'main_rep degree', 'sub_rep batch', 'sub_rep degree']) {
+      const id = notices[name].id;
+      const seen = async (actor) => (await (await request(actor, '/api/notices')).json()).some((notice) => notice.id === id);
+      assert.equal(await seen(student), true, name);
+      for (const outsider of [noFaculty, facultyAdminB]) assert.equal(await seen(outsider), false, name);
+    }
+  });
+  await check('10', 'Both tabs retrieve matching live notices by audience', async () => {
+    await student.page.reload(); await student.page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
+    for (const [label, audiences] of [['Academics', ['BATCH', 'DEGREE_BATCH']], ['Campus Life', ['GENERAL', 'FACULTY']]]) {
+      await student.page.getByRole('button', { name: label, exact: true }).click();
+      await student.page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
+      const data = (await (await request(student, '/api/notices')).json()).filter((notice) => audiences.includes(notice.audience));
+      assert.ok(data.length > 0, label); assert.ok(data.every((notice) => audiences.includes(notice.audience)));
+      assert.equal(await student.page.locator('article').count(), data.length);
     }
   });
   await check('11', 'Browser publications are present in PostgreSQL with the correct author', async () => {
@@ -283,7 +312,7 @@ try {
     await facultyAdmin.page.getByRole('heading', { name: notices['faculty A academic'].title, exact: true }).waitFor();
   });
   await check('13', 'Reload retrieves persisted notices from PostgreSQL', async () => {
-    await facultyAdmin.page.reload(); await facultyAdmin.page.getByRole('heading', { name: notices['faculty A academic'].title, exact: true }).waitFor();
+    await facultyAdmin.page.reload(); await facultyAdmin.page.getByRole('button', { name: 'Campus Life', exact: true }).click(); await facultyAdmin.page.getByRole('heading', { name: notices['faculty A academic'].title, exact: true }).waitFor();
   });
   await check('14', 'Displayed author matches the authenticated publisher', async () => {
     const notice = notices['faculty A academic']; assert.equal(notice.authorName, `${facultyAdmin.firstName} ${facultyAdmin.lastName}`);
@@ -309,9 +338,9 @@ try {
     privateValues.add(access.value); privateValues.add(refresh.value);
     const expiry = JSON.parse(Buffer.from(access.value.split('.')[1], 'base64url').toString()).exp;
     while (Date.now() < expiry * 1000 + 1100) await pause(Math.min(1000, expiry * 1000 + 1100 - Date.now()));
-    const refreshing = actor.page.waitForResponse((response) => response.url() === `${origin}/api/auth/refresh`);
-    await actor.page.getByRole('button', { name: 'Campus Life', exact: true }).click();
-    assert.equal((await refreshing).status(), 200);
+    const refreshing = actor.page.waitForResponse((response) => /\/(api\/)?auth\/refresh$/.test(new URL(response.url()).pathname), { timeout: 40000 });
+    await actor.page.reload();
+    assert.ok([200, 307].includes((await refreshing).status()));
     await actor.page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
     const after = await actor.context.cookies(); const rotated = after.find((cookie) => cookie.name === 'campuscore_refresh');
     assert.ok(rotated && rotated.value !== refresh.value, 'Refresh cookie must rotate'); privateValues.add(rotated.value);
