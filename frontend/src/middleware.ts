@@ -6,6 +6,14 @@ export async function middleware(request: NextRequest) {
   const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;
   const payload = token ? await verifyToken(token) : null;
   if (!payload) {
+    // Background prefetch must not rotate a single-use refresh token or clear a
+    // session being renewed by an active page. It receives no protected content.
+    const prefetch = request.headers.get('next-router-prefetch') === '1'
+      || /prefetch/i.test(request.headers.get('purpose') || '')
+      || /prefetch/i.test(request.headers.get('sec-purpose') || '');
+    if (prefetch) return NextResponse.json({ error: 'Authentication required' }, {
+      status: 401, headers: { 'Cache-Control': 'no-store', Vary: 'Cookie' },
+    });
     if (request.cookies.get('campuscore_refresh')?.value) {
       const refresh = new URL('/auth/refresh', request.url);
       refresh.searchParams.set('next', request.nextUrl.pathname + request.nextUrl.search);
