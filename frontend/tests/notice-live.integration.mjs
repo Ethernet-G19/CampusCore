@@ -138,7 +138,12 @@ async function request(actor, route, body, headers = {}) {
     assert.equal(refreshed.status(), 200); response = await send(); }
   return response;
 }
-async function browserPublish(actor, name, audience, faculty, category = 'ACADEMIC', degreeName = '') {
+const pollDeadline = () => {
+  const d = new Date(Date.now() + 86400000); const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const pollOf = (question) => ({ question, options: ['Yes', 'No'] });
+async function browserPublish(actor, name, audience, faculty, category = 'ACADEMIC', degreeName = '', poll = null) {
   const page = actor.page;
   await page.getByRole('button', { name: '+ Create notice', exact: true }).click();
   await page.getByLabel('Notice title', { exact: true }).fill(`${runId} ${name}`);
@@ -151,6 +156,13 @@ async function browserPublish(actor, name, audience, faculty, category = 'ACADEM
   if (actor.role === 'MAIN_REP' || actor.role === 'SUB_REP') {
     await page.getByLabel('Audience (Academics)', { exact: true }).selectOption(audience);
     if (audience === 'DEGREE_BATCH') await page.getByLabel('Degree', { exact: true }).selectOption({ label: degreeName });
+  }
+  if (poll) {
+    await page.getByLabel('Add a poll to this notice').check();
+    await page.getByLabel('Poll question', { exact: true }).fill(poll.question);
+    await page.getByLabel('Poll option 1', { exact: true }).fill(poll.options[0]);
+    await page.getByLabel('Poll option 2', { exact: true }).fill(poll.options[1]);
+    await page.getByLabel('Voting closes', { exact: true }).fill(pollDeadline());
   }
   // A real expired access cookie produces an initial 401. Wait for the service's refresh/retry result.
   const posted = page.waitForResponse((response) => response.url() === `${origin}/api/notices`
@@ -294,6 +306,75 @@ try {
       assert.equal(await seen(student), true, name);
       for (const outsider of [noFaculty, facultyAdminB]) assert.equal(await seen(outsider), false, name);
     }
+  });
+  await check('P1', 'Main Rep and Sub Rep publish polls for a whole batch and for one degree', async () => {
+    await browserPublish(main, 'main_rep poll batch', 'BATCH', null, 'ACADEMIC', '', pollOf('Main batch poll?'));
+    await browserPublish(main, 'main_rep poll degree', 'DEGREE_BATCH', null, 'ACADEMIC', degree.name, pollOf('Main degree poll?'));
+    await browserPublish(sub, 'sub_rep poll degree', 'DEGREE_BATCH', null, 'ACADEMIC', degree.name, pollOf('Sub degree poll?'));
+    for (const name of ['main_rep poll batch', 'main_rep poll degree', 'sub_rep poll degree']) assert.ok(notices[name].poll?.pollId, name);
+  });
+  const settledFeed = (page) => page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
+  const cardOf = (page, title) => page.locator('article').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await check('P2', 'Poll shows unvoted, then voted, and the vote survives a reload', async () => {
+    const notice = notices['main_rep poll batch']; const page = student.page;
+    await page.reload(); await settledFeed(page);
+    const card = cardOf(page, notice.title);
+    await card.getByRole('button', { name: 'Vote or view results', exact: true }).click();
+    await card.getByText('Choose an option below to vote.').waitFor();
+    assert.equal(await card.getByText(/\(your vote\)/).count(), 0);
+    await card.getByRole('button', { name: 'Yes', exact: true }).click();
+    await card.getByText(/Yes \(your vote\)/).waitFor();
+    await page.reload(); await settledFeed(page);
+    await card.getByRole('button', { name: 'Vote or view results', exact: true }).click();
+    await card.getByText(/Yes \(your vote\)/).waitFor();
+    assert.equal(sql(`SELECT count(*) FROM public.poll_votes WHERE poll_id=${quote(notice.poll.pollId)}::uuid;`), '1');
+  });
+  await check('P3', 'A failed vote shows an error and a retry succeeds', async () => {
+    const notice = notices['sub_rep poll degree']; const page = student.page;
+    await page.reload(); await settledFeed(page);
+    const card = cardOf(page, notice.title);
+    await card.getByRole('button', { name: 'Vote or view results', exact: true }).click();
+    await card.getByText('Choose an option below to vote.').waitFor();
+    await page.route('**/api/polls/*/votes', (route) => route.fulfill({ status: 503, contentType: 'application/json',
+      body: JSON.stringify({ error: 'Service Unavailable', message: 'Voting is temporarily unavailable.' }) }));
+    await card.getByRole('button', { name: 'Yes', exact: true }).click();
+    await card.getByRole('alert').getByText('Voting is temporarily unavailable.').waitFor();
+    assert.equal(sql(`SELECT count(*) FROM public.poll_votes WHERE poll_id=${quote(notice.poll.pollId)}::uuid;`), '0');
+    await page.unroute('**/api/polls/*/votes');
+    await card.getByRole('button', { name: 'Yes', exact: true }).click();
+    await card.getByText(/Yes \(your vote\)/).waitFor();
+    assert.equal(sql(`SELECT count(*) FROM public.poll_votes WHERE poll_id=${quote(notice.poll.pollId)}::uuid;`), '1');
+  });
+  await check('D1', 'A peer rep deletes another rep\u2019s poll notice after a warning that names the author', async () => {
+    const victim = await browserPublish(sub, 'peer delete target', 'BATCH', null, 'ACADEMIC', '', pollOf('Delete me?'));
+    const page = main.page;
+    await page.reload(); await settledFeed(page);
+    const card = cardOf(page, victim.title);
+    await card.getByRole('button', { name: 'Delete notice', exact: true }).click();
+    const warning = card.getByRole('group', { name: 'Confirm notice deletion' });
+    await warning.getByText(`Written by ${victim.authorName}.`).waitFor();
+    assert.match(await warning.textContent(), /permanent/i);
+    await warning.getByRole('button', { name: 'Yes, delete', exact: true }).click();
+    await card.waitFor({ state: 'detached' });
+    assert.equal(sql(`SELECT count(*) FROM public.notices WHERE id=${quote(victim.id)}::uuid;`), '0');
+    assert.equal(sql(`SELECT count(*) FROM public.polls WHERE id=${quote(victim.poll.pollId)}::uuid;`), '0');
+    createdNotices.splice(createdNotices.findIndex((n) => n.id === victim.id), 1); delete notices['peer delete target'];
+  });
+  await check('D2', 'Sub Rep publishes a whole-batch poll and deletes the Main Rep\u2019s whole-batch poll notice', async () => {
+    const own = await browserPublish(sub, 'sub_rep poll batch', 'BATCH', null, 'ACADEMIC', '', pollOf('Sub batch poll?'));
+    assert.ok(own.poll?.pollId, 'Sub Rep whole-batch poll must be created');
+    const victim = await browserPublish(main, 'main delete target', 'BATCH', null, 'ACADEMIC', '', pollOf('Sub, delete me?'));
+    const page = sub.page;
+    await page.reload(); await settledFeed(page);
+    const card = cardOf(page, victim.title);
+    await card.getByRole('button', { name: 'Delete notice', exact: true }).click();
+    const warning = card.getByRole('group', { name: 'Confirm notice deletion' });
+    await warning.getByText(`Written by ${victim.authorName}.`).waitFor();
+    await warning.getByRole('button', { name: 'Yes, delete', exact: true }).click();
+    await card.waitFor({ state: 'detached' });
+    assert.equal(sql(`SELECT count(*) FROM public.notices WHERE id=${quote(victim.id)}::uuid;`), '0');
+    assert.equal(sql(`SELECT count(*) FROM public.polls WHERE id=${quote(victim.poll.pollId)}::uuid;`), '0');
+    createdNotices.splice(createdNotices.findIndex((n) => n.id === victim.id), 1); delete notices['main delete target'];
   });
   await check('10', 'Both tabs retrieve matching live notices by audience', async () => {
     await student.page.reload(); await student.page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
