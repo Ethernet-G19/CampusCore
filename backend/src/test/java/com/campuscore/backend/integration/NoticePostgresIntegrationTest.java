@@ -59,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = BackendApplication.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK,
         properties = {"spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.clean-disabled=true",
                 "spring.flyway.validate-on-migrate=true", "spring.flyway.baseline-on-migrate=false",
-                "spring.flyway.target=5", "spring.flyway.create-schemas=false"})
+                "spring.flyway.create-schemas=false"})
 @AutoConfigureMockMvc
 @Transactional
 class NoticePostgresIntegrationTest {
@@ -149,11 +149,15 @@ class NoticePostgresIntegrationTest {
     }
 
     @Test
-    void flywayAppliedV1ThroughV5AndInstalledValidatedCrossFieldConstraint() {
+    void flywayAppliedCompleteSchemaAndInstalledValidatedCrossFieldConstraint() {
         assertEquals(SCHEMA, jdbc.queryForObject("SELECT current_schema()", String.class));
-        assertEquals(List.of("1", "2", "3", "4", "5"), jdbc.queryForList(
+        List<String> applied = jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
-                String.class));
+                String.class);
+        assertTrue(applied.size() >= 6, "Expected the full schema through at least V6 but got " + applied);
+        assertEquals(List.of("1", "2", "3", "4", "5", "6"), applied.subList(0, 6));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE NOT success", Integer.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM pg_constraint
                 WHERE conrelid = 'notices'::regclass AND conname = 'ck_notice_faculty_audience' AND convalidated

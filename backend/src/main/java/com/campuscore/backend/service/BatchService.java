@@ -112,7 +112,9 @@ public class BatchService {
 
         batch.setName(trimmedName);
         batch.setYear(requestDto.getYear().trim());
-        batch.setBatchNumber(normalizeBatchNumber(requestDto.getBatchNumber()));
+        if (requestDto.isBatchNumberProvided()) {
+            batch.setBatchNumber(normalizeBatchNumber(requestDto.getBatchNumber()));
+        }
         batch.setDegree(degree);
         return BatchResponseDto.fromEntity(batchRepository.save(batch));
     }
