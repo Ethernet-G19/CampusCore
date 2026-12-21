@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test tests/academic.test.mjs tests/auth.test.mjs tests/notice-context.test.mjs tests/notice.test.mjs tests/onboarding.test.mjs",
+    "test": "node --test tests/academic.test.mjs tests/auth.test.mjs tests/notice-context.test.mjs tests/notice.test.mjs tests/onboarding.test.mjs tests/workspace-shell.test.mjs",
     "test:ui": "node --test tests/notice-ui.test.mjs"
   },
   "dependencies": {

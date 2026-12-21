@@ -74,6 +74,38 @@ export async function getRoster(filters: RosterFilters = {}): Promise<RosterMemb
   return parsed;
 }
 
+export async function resendPendingInvitation(email: string): Promise<void> {
+  const data = await sendProxyJson('/api/admin/onboarding/invitation', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'resend', email }),
+  });
+  if (!isInvitationActionResponse(data)) {
+    throw new ApiError(502, 'Bad Gateway', 'Invalid invitation action response');
+  }
+}
+
+export async function cancelPendingInvitation(email: string): Promise<void> {
+  const data = await sendProxyJson('/api/admin/onboarding/invitation', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'cancel', email }),
+  });
+  if (!isInvitationActionResponse(data)) {
+    throw new ApiError(502, 'Bad Gateway', 'Invalid invitation action response');
+  }
+}
+
+function isInvitationActionResponse(value: unknown): value is { status: 'success'; message: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'status' in value &&
+    value.status === 'success' &&
+    'message' in value &&
+    typeof value.message === 'string'
+  );
+}
+
 export async function promoteToSubRep(userId: string): Promise<SubRepStatusResponse> {
   if (!isUuid(userId)) throw new ApiError(400, 'Bad Request', 'Invalid user identifier');
   const data = await sendProxyJson(`/api/admin/reps/${userId}/promote`, { method: 'POST' });

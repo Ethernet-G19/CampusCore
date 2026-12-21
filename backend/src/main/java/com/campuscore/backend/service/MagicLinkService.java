@@ -155,6 +155,36 @@ public class MagicLinkService {
         createAndSend(request.getEmail(), Role.STUDENT, faculty, batch);
     }
 
+    @Transactional
+    public void resendPendingInvitation(String email, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        requireInvitationManager(actor);
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        Instant now = Instant.now();
+        magicLinkTokenRepository.markExpiredInvitationsUsed(normalizedEmail, now);
+        MagicLinkToken existing = findPendingInvitation(normalizedEmail, now);
+        requireInvitationScope(actor, existing);
+
+        existing.setUsed(true);
+        magicLinkTokenRepository.save(existing);
+        MagicLinkToken replacement = createToken(
+                normalizedEmail, existing.getAssignedRole(), existing.getFaculty(), existing.getBatch());
+        sendOnboardingEmail(normalizedEmail, replacement.getRawToken(), replacement.getAssignedRole());
+    }
+
+    @Transactional
+    public void cancelPendingInvitation(String email, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        requireInvitationManager(actor);
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        Instant now = Instant.now();
+        MagicLinkToken invitation = findPendingInvitation(normalizedEmail, now);
+        requireInvitationScope(actor, invitation);
+
+        invitation.setUsed(true);
+        magicLinkTokenRepository.save(invitation);
+    }
+
     public BulkInviteStudentsResponse bulkInviteStudents(BulkInviteStudentsRequest request, String actorEmail) {
         User actor = loadActor(actorEmail);
         requireBulkStudentInviter(actor);
@@ -296,6 +326,39 @@ public class MagicLinkService {
         Role role = actor.getRole();
         if (role != Role.SYSTEM_ADMIN && role != Role.FACULTY_ADMIN && role != Role.MAIN_REP) {
             throw new AccessDeniedException("Your role cannot bulk-invite students.");
+        }
+    }
+
+    private void requireInvitationManager(User actor) {
+        Role role = actor.getRole();
+        if (role != Role.SYSTEM_ADMIN && role != Role.FACULTY_ADMIN && role != Role.MAIN_REP) {
+            throw new AccessDeniedException("Your role cannot manage pending invitations.");
+        }
+    }
+
+    private MagicLinkToken findPendingInvitation(String email, Instant now) {
+        return magicLinkTokenRepository
+                .findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(email, now)
+                .orElseThrow(() -> new ResourceNotFoundException("No active pending invitation was found."));
+    }
+
+    private void requireInvitationScope(User actor, MagicLinkToken invitation) {
+        if (actor.getRole() == Role.SYSTEM_ADMIN) {
+            return;
+        }
+        Faculty invitationFaculty = invitation.getFaculty();
+        if (invitationFaculty == null && invitation.getBatch() != null
+                && invitation.getBatch().getDegree() != null) {
+            invitationFaculty = invitation.getBatch().getDegree().getFaculty();
+        }
+        if (actor.getFaculty() == null || invitationFaculty == null
+                || !actor.getFaculty().getId().equals(invitationFaculty.getId())) {
+            throw new AccessDeniedException("You cannot manage invitations outside your faculty.");
+        }
+        if (actor.getRole() == Role.MAIN_REP
+                && (actor.getBatch() == null || invitation.getBatch() == null
+                || !actor.getBatch().getId().equals(invitation.getBatch().getId()))) {
+            throw new AccessDeniedException("Main Reps can manage invitations only in their assigned batch.");
         }
     }
 

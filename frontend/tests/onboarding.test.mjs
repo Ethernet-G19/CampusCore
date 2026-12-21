@@ -228,6 +228,53 @@ test('bulk invite proxy enforces same-origin, role RBAC, strict schema, and forw
   assert.equal(okBody.extraSecret, undefined);
 });
 
+test('pending invitation proxy validates roles and forwards resend/cancel actions', async () => {
+  const route = modules()('src/app/api/admin/onboarding/invitation/route.ts');
+  const makeReq = (token, body, headers = {}) =>
+    new NextRequest('https://campus.test/api/admin/onboarding/invitation', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://campus.test',
+        'Content-Type': 'application/json',
+        ...(token ? { Cookie: `campuscore_token=${token}` } : {}),
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  globalThis.fetch = async () => assert.fail('Invalid invitation action must not contact backend');
+  const validPayload = { action: 'resend', email: 'pending@uom.lk' };
+  assert.equal((await route.POST(makeReq(null, validPayload))).status, 401);
+  assert.equal((await route.POST(makeReq(await credential('STUDENT'), validPayload))).status, 403);
+  assert.equal((await route.POST(makeReq(await credential('MAIN_REP'), {
+    ...validPayload,
+    action: 'delete',
+  }))).status, 400);
+  assert.equal((await route.POST(makeReq(await credential('MAIN_REP'), {
+    ...validPayload,
+    email: 'invalid',
+  }))).status, 400);
+  assert.equal(
+    (await route.POST(makeReq(await credential('MAIN_REP'), validPayload, { Origin: 'https://evil.test' }))).status,
+    403
+  );
+
+  const repToken = await credential('MAIN_REP');
+  for (const action of ['resend', 'cancel']) {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, `http://onboarding-backend.test:8080/api/v1/admin/invitations/${action}`);
+      assert.equal(options.headers.Authorization, `Bearer ${repToken}`);
+      assert.deepEqual(JSON.parse(options.body), { email: 'pending@uom.lk' });
+      return Response.json({ status: 'success', message: 'ok', extraSecret: 'stripped' });
+    };
+    const response = await route.POST(makeReq(repToken, { ...validPayload, action }));
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'success');
+    assert.equal(body.extraSecret, undefined);
+  }
+});
+
 test('roster proxy validates query filters, blocks unauthorized roles, and strips extra fields', async () => {
   const route = modules()('src/app/api/admin/roster/route.ts');
   const makeReq = (token, query = '') =>

@@ -4,6 +4,7 @@ import com.campuscore.backend.dto.ActivationStatus;
 import com.campuscore.backend.dto.AppointRepRequest;
 import com.campuscore.backend.dto.BulkInviteStudentsRequest;
 import com.campuscore.backend.dto.BulkInviteStudentsResponse;
+import com.campuscore.backend.dto.PendingInvitationActionRequest;
 import com.campuscore.backend.dto.RosterMemberDto;
 import com.campuscore.backend.dto.SubRepStatusResponseDto;
 import com.campuscore.backend.enums.Role;
@@ -67,6 +68,24 @@ public class AdminController {
             @Valid @RequestBody BulkInviteStudentsRequest request,
             Principal actor) {
         return ResponseEntity.ok(magicLinkService.bulkInviteStudents(request, actor.getName()));
+    }
+
+    @PostMapping("/invitations/resend")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
+    public ResponseEntity<Map<String, String>> resendPendingInvitation(
+            @Valid @RequestBody PendingInvitationActionRequest request,
+            Principal actor) {
+        magicLinkService.resendPendingInvitation(request.getEmail(), actor.getName());
+        return ResponseEntity.ok(Map.of("status", "success", "message", "Invitation resent."));
+    }
+
+    @PostMapping("/invitations/cancel")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
+    public ResponseEntity<Map<String, String>> cancelPendingInvitation(
+            @Valid @RequestBody PendingInvitationActionRequest request,
+            Principal actor) {
+        magicLinkService.cancelPendingInvitation(request.getEmail(), actor.getName());
+        return ResponseEntity.ok(Map.of("status", "success", "message", "Invitation cancelled."));
     }
 
     @GetMapping("/roster")

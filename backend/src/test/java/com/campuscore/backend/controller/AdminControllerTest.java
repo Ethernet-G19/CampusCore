@@ -6,6 +6,7 @@ import com.campuscore.backend.dto.BulkInviteItemStatus;
 import com.campuscore.backend.dto.BulkInviteResultItemDto;
 import com.campuscore.backend.dto.BulkInviteStudentsRequest;
 import com.campuscore.backend.dto.BulkInviteStudentsResponse;
+import com.campuscore.backend.dto.PendingInvitationActionRequest;
 import com.campuscore.backend.dto.RosterMemberDto;
 import com.campuscore.backend.dto.SubRepStatusResponseDto;
 import com.campuscore.backend.enums.Role;
@@ -151,6 +152,44 @@ class AdminControllerTest {
         request.setEmails(List.of());
 
         mockMvc.perform(post("/api/v1/admin/invite-students/bulk")
+                        .principal(() -> FACULTY_ADMIN_EMAIL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(magicLinkService);
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/admin/invitations/{action} delegates pending invite actions")
+    void pendingInvitationActions_Return200() throws Exception {
+        PendingInvitationActionRequest request = new PendingInvitationActionRequest();
+        request.setEmail("pending@university.edu");
+
+        mockMvc.perform(post("/api/v1/admin/invitations/resend")
+                        .principal(() -> FACULTY_ADMIN_EMAIL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("success"));
+
+        mockMvc.perform(post("/api/v1/admin/invitations/cancel")
+                        .principal(() -> FACULTY_ADMIN_EMAIL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("success"));
+
+        verify(magicLinkService).resendPendingInvitation("pending@university.edu", FACULTY_ADMIN_EMAIL);
+        verify(magicLinkService).cancelPendingInvitation("pending@university.edu", FACULTY_ADMIN_EMAIL);
+    }
+
+    @Test
+    void pendingInvitationActions_RejectInvalidEmail() throws Exception {
+        PendingInvitationActionRequest request = new PendingInvitationActionRequest();
+        request.setEmail("not-an-email");
+
+        mockMvc.perform(post("/api/v1/admin/invitations/resend")
                         .principal(() -> FACULTY_ADMIN_EMAIL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))

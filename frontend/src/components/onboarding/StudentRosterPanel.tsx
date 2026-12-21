@@ -2,7 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '@/services/api';
-import { demoteFromSubRep, getRoster, promoteToSubRep } from '@/services/onboardingService';
+import {
+  cancelPendingInvitation,
+  demoteFromSubRep,
+  getRoster,
+  promoteToSubRep,
+  resendPendingInvitation,
+} from '@/services/onboardingService';
 import type {
   ActivationStatus,
   OnboardingContext,
@@ -29,6 +35,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
   const [error, setError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [updatingInvitationEmail, setUpdatingInvitationEmail] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [facultyFilter, setFacultyFilter] = useState<string>(
@@ -125,6 +132,26 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
       setError(err instanceof ApiError ? err.message : 'Unable to update representative role.');
     } finally {
       setUpdatingUserId(null);
+    }
+  }
+
+  async function handlePendingInvitationAction(member: RosterMember, action: 'resend' | 'cancel') {
+    setUpdatingInvitationEmail(member.email);
+    setError('');
+    setActionMessage('');
+    try {
+      if (action === 'resend') {
+        await resendPendingInvitation(member.email);
+        setActionMessage(`Invitation resent to ${member.email}.`);
+      } else {
+        await cancelPendingInvitation(member.email);
+        setActionMessage(`Invitation cancelled for ${member.email}.`);
+      }
+      await loadRoster();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to update pending invitation.');
+    } finally {
+      setUpdatingInvitationEmail(null);
     }
   }
 
@@ -270,7 +297,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
                 <th className="px-4 py-3">Role</th>
                 <th className="px-4 py-3">Scope</th>
                 <th className="px-4 py-3">Activation</th>
-                <th className="px-4 py-3 text-right">Sub Rep Controls</th>
+                <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -293,6 +320,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
                       ? `${member.firstName || ''} ${member.lastName || ''}`.trim()
                       : 'Awaiting registration';
                   const isBusy = member.userId !== null && updatingUserId === member.userId;
+                  const isInvitationBusy = updatingInvitationEmail === member.email;
                   const canPromote =
                     context.canManageOnboarding &&
                     member.activationStatus === 'ACTIVE' &&
@@ -356,7 +384,28 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
                         )}
                       </td>
                       <td className="px-4 py-3.5 text-right">
-                        {canPromote ? (
+                        {member.activationStatus === 'PENDING' &&
+                        member.userId === null &&
+                        context.canManageOnboarding ? (
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={isInvitationBusy}
+                              onClick={() => handlePendingInvitationAction(member, 'resend')}
+                              className="rounded-lg bg-[#007E9B] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#172D49] disabled:opacity-60"
+                            >
+                              {isInvitationBusy ? 'Updating...' : 'Resend invite'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isInvitationBusy}
+                              onClick={() => handlePendingInvitationAction(member, 'cancel')}
+                              className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                            >
+                              Cancel invite
+                            </button>
+                          </div>
+                        ) : canPromote ? (
                           <button
                             type="button"
                             disabled={isBusy}

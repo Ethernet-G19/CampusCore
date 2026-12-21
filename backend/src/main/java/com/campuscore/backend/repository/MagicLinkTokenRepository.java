@@ -27,6 +27,11 @@ public interface MagicLinkTokenRepository extends JpaRepository<MagicLinkToken, 
 
     boolean existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(String email, Instant now);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @EntityGraph(attributePaths = {"faculty", "batch", "batch.degree", "batch.degree.faculty"})
+    Optional<MagicLinkToken> findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+            String email, Instant now);
+
     @Modifying
     @Transactional
     @Query("UPDATE MagicLinkToken t SET t.isUsed = true "

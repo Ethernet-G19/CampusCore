@@ -44,7 +44,9 @@ Backend runs on port `8080`.
 - `POST /api/v1/admin/appoint-faculty-admin` — System Admin invites a Faculty Admin.
 - `POST /api/v1/admin/appoint-rep` — Faculty Admin appoints a Main Rep; Main Rep appoints a Sub Rep.
 - `POST /api/v1/admin/invite-student` — Main Rep invites a student to their assigned batch.
+- `POST /api/v1/admin/invite-students/bulk` — Authorized onboarding managers send scoped bulk student invitations.
+- `POST /api/v1/admin/invitations/resend` and `/api/v1/admin/invitations/cancel` — Resend or invalidate an active pending invitation by email. Resending rotates the token, so the prior link stops working.
 - `POST /api/v1/auth/magic-link/redeem` — Redeems the email link and returns access and refresh tokens.
 - `POST /api/v1/auth/refresh` — Rotates an active refresh token and returns a new token pair.
 
-Set `JWT_SECRET_KEY` to a private Base64-encoded key of at least 256 bits before starting the backend. Configure `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, and `MAIL_PASSWORD` for the SMTP provider.
+Set `JWT_SECRET_KEY` to a private Base64-encoded key of at least 256 bits before starting the backend. Configure `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, and `MAIL_PASSWORD` for the SMTP provider. SMTP connection, read, and write timeouts default to 10 seconds and can be overridden with `MAIL_SMTP_CONNECTION_TIMEOUT`, `MAIL_SMTP_READ_TIMEOUT`, and `MAIL_SMTP_WRITE_TIMEOUT` (milliseconds).
