@@ -88,6 +88,13 @@ class SlotMatcherServiceTest {
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
 
+        User user2 = new User();
+        user2.setId(UUID.randomUUID());
+        user2.setEmail("member2@campuscore.edu");
+        User user3 = new User();
+        user3.setId(UUID.randomUUID());
+        user3.setEmail("member3@campuscore.edu");
+
         UserBusySlot slotA = new UserBusySlot();
         slotA.setId(UUID.randomUUID());
         slotA.setUser(actor);
@@ -100,7 +107,7 @@ class SlotMatcherServiceTest {
         // Overlapping / touching with slotA (10:15 to 11:00)
         UserBusySlot slotB = new UserBusySlot();
         slotB.setId(UUID.randomUUID());
-        slotB.setUser(actor);
+        slotB.setUser(user2);
         slotB.setDayOfWeek((short) 5);
         slotB.setStartTime(LocalTime.of(10, 15));
         slotB.setEndTime(LocalTime.of(11, 0));
@@ -110,7 +117,7 @@ class SlotMatcherServiceTest {
         // 10-minute gap between 12:00 and 12:10 -> filtered out when minDurationMinutes = 30
         UserBusySlot slotC = new UserBusySlot();
         slotC.setId(UUID.randomUUID());
-        slotC.setUser(actor);
+        slotC.setUser(user3);
         slotC.setDayOfWeek((short) 5);
         slotC.setStartTime(LocalTime.of(12, 10));
         slotC.setEndTime(LocalTime.of(13, 0));
@@ -223,6 +230,11 @@ class SlotMatcherServiceTest {
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
 
+        User user2 = new User();
+        user2.setId(UUID.randomUUID());
+        User user3 = new User();
+        user3.setId(UUID.randomUUID());
+
         UserBusySlot nySlot = new UserBusySlot();
         nySlot.setId(UUID.randomUUID());
         nySlot.setUser(actor);
@@ -232,7 +244,26 @@ class SlotMatcherServiceTest {
         nySlot.setZoneId("America/New_York");
         nySlot.setActive(true);
 
-        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId())).thenReturn(List.of(nySlot));
+        UserBusySlot nySlot2 = new UserBusySlot();
+        nySlot2.setId(UUID.randomUUID());
+        nySlot2.setUser(user2);
+        nySlot2.setDayOfWeek((short) 5);
+        nySlot2.setStartTime(LocalTime.of(14, 30));
+        nySlot2.setEndTime(LocalTime.of(15, 30));
+        nySlot2.setZoneId("America/New_York");
+        nySlot2.setActive(true);
+
+        UserBusySlot nySlot3 = new UserBusySlot();
+        nySlot3.setId(UUID.randomUUID());
+        nySlot3.setUser(user3);
+        nySlot3.setDayOfWeek((short) 5);
+        nySlot3.setStartTime(LocalTime.of(15, 0));
+        nySlot3.setEndTime(LocalTime.of(16, 0));
+        nySlot3.setZoneId("America/New_York");
+        nySlot3.setActive(true);
+
+        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId()))
+                .thenReturn(List.of(nySlot, nySlot2, nySlot3));
 
         SlotMatchRequestDto req = new SlotMatchRequestDto();
         req.setFrom(Instant.parse("2026-11-20T18:30:00Z"));
@@ -261,5 +292,62 @@ class SlotMatcherServiceTest {
 
         assertThrows(CalendarValidationException.class,
                 () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));
+    }
+
+    @Test
+    void searchFreeSlots_whenThreeBatchContributorsExistOverallButFewerThanThreeOverlapWindow_suppressesResults() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(10L);
+        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(calendarEventRepository.findEventsAffectingBatchInRange(
+                any(Instant.class), any(Instant.class), any(), any(), any()))
+                .thenReturn(List.of());
+
+        User user2 = new User();
+        user2.setId(UUID.randomUUID());
+        User user3 = new User();
+        user3.setId(UUID.randomUUID());
+
+        // Only actor overlaps Friday Nov 20; user2 and user3 only have Tuesday slots.
+        UserBusySlot fridaySlot = new UserBusySlot();
+        fridaySlot.setId(UUID.randomUUID());
+        fridaySlot.setUser(actor);
+        fridaySlot.setDayOfWeek((short) 5);
+        fridaySlot.setStartTime(LocalTime.of(10, 0));
+        fridaySlot.setEndTime(LocalTime.of(11, 0));
+        fridaySlot.setZoneId("Asia/Colombo");
+        fridaySlot.setActive(true);
+
+        UserBusySlot tuesdaySlot2 = new UserBusySlot();
+        tuesdaySlot2.setId(UUID.randomUUID());
+        tuesdaySlot2.setUser(user2);
+        tuesdaySlot2.setDayOfWeek((short) 2);
+        tuesdaySlot2.setStartTime(LocalTime.of(10, 0));
+        tuesdaySlot2.setEndTime(LocalTime.of(11, 0));
+        tuesdaySlot2.setZoneId("Asia/Colombo");
+        tuesdaySlot2.setActive(true);
+
+        UserBusySlot tuesdaySlot3 = new UserBusySlot();
+        tuesdaySlot3.setId(UUID.randomUUID());
+        tuesdaySlot3.setUser(user3);
+        tuesdaySlot3.setDayOfWeek((short) 2);
+        tuesdaySlot3.setStartTime(LocalTime.of(10, 0));
+        tuesdaySlot3.setEndTime(LocalTime.of(11, 0));
+        tuesdaySlot3.setZoneId("Asia/Colombo");
+        tuesdaySlot3.setActive(true);
+
+        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId()))
+                .thenReturn(List.of(fridaySlot, tuesdaySlot2, tuesdaySlot3));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T03:30:00Z")); // Friday 09:00 +05:30
+        req.setTo(Instant.parse("2026-11-20T07:30:00Z"));   // Friday 13:00 +05:30
+        req.setMinDurationMinutes(30);
+        req.setZoneId("Asia/Colombo");
+
+        SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(0, res.freeSlots().size());
+        org.junit.jupiter.api.Assertions.assertTrue(res.statusNote().contains("overlapping busy blocks"));
     }
 }

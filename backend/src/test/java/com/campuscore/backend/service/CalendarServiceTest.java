@@ -292,4 +292,21 @@ class CalendarServiceTest {
         assertThrows(CalendarValidationException.class,
                 () -> calendarService.createEvent(req, "admin@campuscore.edu"));
     }
+
+    @Test
+    void createEvent_dstSpringForwardGap_throwsCalendarValidationException() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("admin@campuscore.edu"))
+                .thenReturn(Optional.of(sysAdmin));
+
+        CalendarEventRequestDto req = new CalendarEventRequestDto();
+        req.setTitle("DST Gap Event");
+        req.setEventType(EventType.EVENT);
+        req.setScope(EventScope.GENERAL);
+        req.setLocalStartTime("2026-03-08T02:30:00");
+        req.setLocalEndTime("2026-03-08T03:30:00");
+        req.setTimezone("America/New_York");
+
+        assertThrows(CalendarValidationException.class,
+                () -> calendarService.createEvent(req, "admin@campuscore.edu"));
+    }
 }

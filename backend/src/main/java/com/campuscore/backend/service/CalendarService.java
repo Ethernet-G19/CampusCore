@@ -23,7 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.UUID;
 
@@ -149,8 +151,10 @@ public class CalendarService {
     public CalendarEventResponseDto createEvent(CalendarEventRequestDto request, String actorEmail) {
         User actor = loadActor(actorEmail);
         requireEventCreatorRole(actor);
-        validateTimeRange(request.getStartTime(), request.getEndTime());
         String zone = validateAndNormalizeZone(request.getTimezone());
+        Instant startTime = resolveEventInstant(request.getStartTime(), request.getLocalStartTime(), zone, "startTime");
+        Instant endTime = resolveEventInstant(request.getEndTime(), request.getLocalEndTime(), zone, "endTime");
+        validateTimeRange(startTime, endTime);
 
         ScopeTargets targets = resolveAndAuthorizeScope(request, actor);
 
@@ -162,8 +166,8 @@ public class CalendarService {
         event.setFaculty(targets.faculty());
         event.setDegree(targets.degree());
         event.setBatch(targets.batch());
-        event.setStartTime(request.getStartTime());
-        event.setEndTime(request.getEndTime());
+        event.setStartTime(startTime);
+        event.setEndTime(endTime);
         event.setTimezone(zone);
         event.setCreatedBy(actor);
 
@@ -179,8 +183,10 @@ public class CalendarService {
             throw new AccessDeniedException("You do not have permission to update this calendar event.");
         }
 
-        validateTimeRange(request.getStartTime(), request.getEndTime());
         String zone = validateAndNormalizeZone(request.getTimezone());
+        Instant startTime = resolveEventInstant(request.getStartTime(), request.getLocalStartTime(), zone, "startTime");
+        Instant endTime = resolveEventInstant(request.getEndTime(), request.getLocalEndTime(), zone, "endTime");
+        validateTimeRange(startTime, endTime);
         ScopeTargets targets = resolveAndAuthorizeScope(request, actor);
 
         event.setTitle(request.getTitle().trim());
@@ -190,8 +196,8 @@ public class CalendarService {
         event.setFaculty(targets.faculty());
         event.setDegree(targets.degree());
         event.setBatch(targets.batch());
-        event.setStartTime(request.getStartTime());
-        event.setEndTime(request.getEndTime());
+        event.setStartTime(startTime);
+        event.setEndTime(endTime);
         event.setTimezone(zone);
 
         return CalendarEventResponseDto.fromEntity(calendarEventRepository.save(event), true);
@@ -246,6 +252,26 @@ public class CalendarService {
         if (!to.isAfter(from)) {
             throw new CalendarValidationException("'to' timestamp must be after 'from' timestamp.");
         }
+    }
+
+    private Instant resolveEventInstant(Instant explicitInstant, String localDatetime, String zoneName, String fieldName) {
+        if (localDatetime != null && !localDatetime.isBlank()) {
+            ZoneId zone = ZoneId.of(zoneName);
+            LocalDateTime ldt;
+            try {
+                ldt = LocalDateTime.parse(localDatetime.trim());
+            } catch (DateTimeParseException ex) {
+                throw new CalendarValidationException("Invalid local datetime format for " + fieldName + ".");
+            }
+            if (zone.getRules().getValidOffsets(ldt).isEmpty()) {
+                throw new CalendarValidationException(
+                        "Local time '" + ldt + "' does not exist in timezone '" + zoneName + "' due to a Daylight Saving Time gap."
+                );
+            }
+            Instant resolved = ldt.atZone(zone).toInstant();
+            return explicitInstant != null ? explicitInstant : resolved;
+        }
+        return explicitInstant;
     }
 
     private String validateAndNormalizeZone(String rawZone) {

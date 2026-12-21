@@ -108,3 +108,25 @@ test('PUT /api/calendar/events/[id] enforces application/json content-type and f
   const goodRes = await route.PUT(goodReq, { params: Promise.resolve({ id: eventId }) });
   assert.equal(goodRes.status, 200);
 });
+
+test('zonedLocalToUtcIso rejects nonexistent local times during DST spring-forward gap', () => {
+  const { zonedLocalToUtcIso } = load('src/lib/timezone.ts');
+  // America/New_York springs forward on 2026-03-08 from 01:59 to 03:00
+  assert.equal(zonedLocalToUtcIso('2026-03-08T02:30', 'America/New_York'), null);
+  assert.equal(zonedLocalToUtcIso('2026-03-08T03:30', 'America/New_York'), '2026-03-08T07:30:00.000Z');
+});
+
+test('getZonedFetchRange and getZonedWeekKeys keep Monday 00:30 Asia/Colombo in Monday-start Week view', () => {
+  const { getZonedFetchRange, getZonedWeekKeys, zonedDateKey } = load('src/lib/timezone.ts');
+  // 2026-12-20T19:00:00Z is Monday 2026-12-21T00:30+05:30 in Asia/Colombo
+  const mondayColomboKey = zonedDateKey('2026-12-20T19:00:00Z', 'Asia/Colombo');
+  assert.equal(mondayColomboKey, '2026-12-21');
+
+  const weekKeys = getZonedWeekKeys(mondayColomboKey);
+  assert.equal(weekKeys[0], '2026-12-21');
+  assert.equal(weekKeys[6], '2026-12-27');
+
+  const range = getZonedFetchRange(mondayColomboKey, 'WEEK', 'Asia/Colombo');
+  assert.equal(range.from, '2026-12-20T18:30:00.000Z');
+  assert.equal(range.to, '2026-12-27T18:29:59.999Z');
+});

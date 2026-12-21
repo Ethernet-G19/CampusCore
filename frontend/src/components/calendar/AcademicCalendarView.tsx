@@ -11,7 +11,15 @@ import {
 } from '@/services/calendarService';
 import { ApiError } from '@/services/api';
 import {
+  addDaysToDateKey,
   eachZonedDayKeyInRange,
+  formatZonedDateKeyLabel,
+  formatZonedInstantLabel,
+  getZonedFetchRange,
+  getZonedMonthCells,
+  getZonedWeekKeys,
+  startOfWeekMondayKey,
+  stepMonthDateKey,
   utcIsoToZonedLocal,
   zonedDateKey,
   zonedLocalToUtcIso,
@@ -53,93 +61,66 @@ const SCOPE_LABELS: Record<EventScope, string> = {
   BATCH: 'Batch',
 };
 
-function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
-}
-
-function endOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
-}
-
-function startOfWeekMonday(date: Date): Date {
-  const d = startOfDay(date);
-  const day = d.getDay(); // 0=Sun..6=Sat
-  const diff = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diff);
-  return d;
-}
-
-function getFetchRange(anchor: Date, mode: CalendarViewMode): { from: string; to: string } {
-  if (mode === 'WEEK') {
-    const start = startOfWeekMonday(anchor);
-    const end = new Date(start);
-    end.setDate(start.getDate() + 6);
-    return { from: start.toISOString(), to: endOfDay(end).toISOString() };
-  }
-  if (mode === 'AGENDA') {
-    const start = startOfDay(anchor);
-    const end = new Date(start);
-    end.setDate(start.getDate() + 13);
-    return { from: start.toISOString(), to: endOfDay(end).toISOString() };
-  }
-  const firstOfMonth = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
-  const lastOfMonth = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
-  const gridStart = startOfWeekMonday(firstOfMonth);
-  const gridEnd = new Date(lastOfMonth);
-  const trailing = 7 - (gridEnd.getDay() === 0 ? 7 : gridEnd.getDay());
-  gridEnd.setDate(gridEnd.getDate() + trailing);
-  return { from: startOfDay(gridStart).toISOString(), to: endOfDay(gridEnd).toISOString() };
-}
-
 function formatTimeRange(startIso: string, endIso: string, zoneId: string): string {
-  try {
-    const fmt = new Intl.DateTimeFormat('en-GB', {
-      timeZone: zoneId || DEFAULT_ZONE,
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    return `${fmt.format(new Date(startIso))} – ${fmt.format(new Date(endIso))}`;
-  } catch {
-    return `${new Date(startIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – ${new Date(
-      endIso
-    ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  }
+  const tz = zoneId || DEFAULT_ZONE;
+  return `${formatZonedInstantLabel(startIso, tz, { hour: '2-digit', minute: '2-digit' }, 'en-GB')} – ${formatZonedInstantLabel(
+    endIso,
+    tz,
+    { hour: '2-digit', minute: '2-digit' },
+    'en-GB'
+  )}`;
 }
 
 function formatShortTime(startIso: string, zoneId: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: zoneId || DEFAULT_ZONE,
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(startIso));
-  } catch {
-    return new Date(startIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  }
+  return formatZonedInstantLabel(startIso, zoneId || DEFAULT_ZONE, { hour: '2-digit', minute: '2-digit' }, 'en-GB');
 }
 
-function toDatetimeLocalValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
-}
+function resolveCascadingHierarchy(
+  ctx: CalendarContextDto | null,
+  preferredFacultyId?: string | null,
+  preferredDegreeId?: string | null,
+  preferredBatchId?: string | null
+): { facultyId: string; degreeId: string; batchId: string } {
+  if (!ctx) return { facultyId: '', degreeId: '', batchId: '' };
 
-function dateKey(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const faculties = ctx.faculties ?? [];
+  const degrees = ctx.degrees ?? [];
+  const batches = ctx.batches ?? [];
+
+  const facultyId =
+    (preferredFacultyId && faculties.some((f) => f.id === preferredFacultyId) ? preferredFacultyId : null) ??
+    (ctx.facultyId && faculties.some((f) => f.id === ctx.facultyId) ? ctx.facultyId : null) ??
+    faculties[0]?.id ??
+    '';
+
+  const matchingDegrees = degrees.filter((d) => !facultyId || d.facultyId === facultyId);
+  const degreeId =
+    (preferredDegreeId && matchingDegrees.some((d) => d.id === preferredDegreeId) ? preferredDegreeId : null) ??
+    (ctx.degreeId && matchingDegrees.some((d) => d.id === ctx.degreeId) ? ctx.degreeId : null) ??
+    matchingDegrees[0]?.id ??
+    '';
+
+  const matchingBatches = batches.filter((b) => !degreeId || b.degreeId === degreeId);
+  const batchId =
+    (preferredBatchId && matchingBatches.some((b) => b.id === preferredBatchId) ? preferredBatchId : null) ??
+    (ctx.batchId && matchingBatches.some((b) => b.id === ctx.batchId) ? ctx.batchId : null) ??
+    matchingBatches[0]?.id ??
+    '';
+
+  return { facultyId, degreeId, batchId };
 }
 
 export default function AcademicCalendarView() {
   const [viewMode, setViewMode] = useState<CalendarViewMode>('MONTH');
-  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
-  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => dateKey(new Date()));
+  const [anchorKey, setAnchorKey] = useState<string>(() => zonedDateKey(new Date(), DEFAULT_ZONE));
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => zonedDateKey(new Date(), DEFAULT_ZONE));
   const [events, setEvents] = useState<CalendarEventResponseDto[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [calendarContext, setCalendarContext] = useState<CalendarContextDto | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const navigationSeqRef = useRef<number>(0);
 
   // Event creation / editing modal state
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -153,16 +134,8 @@ export default function AcademicCalendarView() {
   const [facultyId, setFacultyId] = useState<string>('');
   const [degreeId, setDegreeId] = useState<string>('');
   const [batchId, setBatchId] = useState<string>('');
-  const [startLocal, setStartLocal] = useState<string>(() => {
-    const d = new Date();
-    d.setHours(10, 0, 0, 0);
-    return toDatetimeLocalValue(d);
-  });
-  const [endLocal, setEndLocal] = useState<string>(() => {
-    const d = new Date();
-    d.setHours(11, 0, 0, 0);
-    return toDatetimeLocalValue(d);
-  });
+  const [startLocal, setStartLocal] = useState<string>(() => `${zonedDateKey(new Date(), DEFAULT_ZONE)}T10:00`);
+  const [endLocal, setEndLocal] = useState<string>(() => `${zonedDateKey(new Date(), DEFAULT_ZONE)}T11:00`);
   const [timezone, setTimezone] = useState<string>(DEFAULT_ZONE);
 
   const loadEvents = useCallback(async () => {
@@ -170,7 +143,7 @@ export default function AcademicCalendarView() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const { from, to } = getFetchRange(anchorDate, viewMode);
+      const { from, to } = getZonedFetchRange(anchorKey, viewMode, DEFAULT_ZONE);
       const data = await getCalendarEvents(from, to);
       if (seq !== requestSeqRef.current) return;
       setEvents(data);
@@ -186,7 +159,7 @@ export default function AcademicCalendarView() {
         setLoading(false);
       }
     }
-  }, [anchorDate, viewMode]);
+  }, [anchorKey, viewMode]);
 
   useEffect(() => {
     void loadEvents();
@@ -203,9 +176,10 @@ export default function AcademicCalendarView() {
             ctx.allowedScopes.includes(prev) ? prev : ctx.allowedScopes[ctx.allowedScopes.length - 1]
           );
         }
-        if (ctx.facultyId) setFacultyId(ctx.facultyId);
-        if (ctx.degreeId) setDegreeId(ctx.degreeId);
-        if (ctx.batchId) setBatchId(ctx.batchId);
+        const resolved = resolveCascadingHierarchy(ctx);
+        setFacultyId(resolved.facultyId);
+        setDegreeId(resolved.degreeId);
+        setBatchId(resolved.batchId);
       })
       .catch(() => {
         // Fail closed: controls stay hidden if context cannot be loaded
@@ -224,9 +198,10 @@ export default function AcademicCalendarView() {
     const defaultScope =
       calendarContext?.allowedScopes[calendarContext.allowedScopes.length - 1] ?? 'BATCH';
     setScope(defaultScope);
-    setFacultyId(calendarContext?.facultyId ?? calendarContext?.faculties[0]?.id ?? '');
-    setDegreeId(calendarContext?.degreeId ?? calendarContext?.degrees[0]?.id ?? '');
-    setBatchId(calendarContext?.batchId ?? calendarContext?.batches[0]?.id ?? '');
+    const resolved = resolveCascadingHierarchy(calendarContext);
+    setFacultyId(resolved.facultyId);
+    setDegreeId(resolved.degreeId);
+    setBatchId(resolved.batchId);
     const tz = DEFAULT_ZONE;
     setTimezone(tz);
     const dayPrefix = selectedDayKey || zonedDateKey(new Date(), tz);
@@ -242,9 +217,10 @@ export default function AcademicCalendarView() {
     setDescription(ev.description ?? '');
     setEventType(ev.eventType);
     setScope(ev.scope);
-    setFacultyId(ev.facultyId ?? calendarContext?.facultyId ?? '');
-    setDegreeId(ev.degreeId ?? calendarContext?.degreeId ?? '');
-    setBatchId(ev.batchId ?? calendarContext?.batchId ?? '');
+    const resolved = resolveCascadingHierarchy(calendarContext, ev.facultyId, ev.degreeId, ev.batchId);
+    setFacultyId(resolved.facultyId);
+    setDegreeId(resolved.degreeId);
+    setBatchId(resolved.batchId);
     const tz = ev.timezone || DEFAULT_ZONE;
     setTimezone(tz);
     setStartLocal(utcIsoToZonedLocal(ev.startTime, tz));
@@ -253,26 +229,29 @@ export default function AcademicCalendarView() {
   };
 
   const handleNavigate = (direction: 'PREV' | 'TODAY' | 'NEXT') => {
+    navigationSeqRef.current += 1;
     setStatusMsg(null);
     if (direction === 'TODAY') {
-      const now = new Date();
-      setAnchorDate(now);
-      setSelectedDayKey(dateKey(now));
+      const today = zonedDateKey(new Date(), DEFAULT_ZONE);
+      setAnchorKey(today);
+      setSelectedDayKey(today);
       return;
     }
     const delta = direction === 'NEXT' ? 1 : -1;
-    setAnchorDate((prev) => {
+    setAnchorKey((prev) => {
       if (viewMode === 'MONTH') {
-        return new Date(prev.getFullYear(), prev.getMonth() + delta, 1);
+        return stepMonthDateKey(prev, delta);
       }
-      const next = new Date(prev);
       if (viewMode === 'WEEK') {
-        next.setDate(prev.getDate() + delta * 7);
-      } else {
-        next.setDate(prev.getDate() + delta * 14);
+        return addDaysToDateKey(prev, delta * 7);
       }
-      return next;
+      return addDaysToDateKey(prev, delta * 14);
     });
+  };
+
+  const handleViewModeChange = (mode: CalendarViewMode) => {
+    navigationSeqRef.current += 1;
+    setViewMode(mode);
   };
 
   const handleSubmitEvent = async (e: React.FormEvent) => {
@@ -284,7 +263,7 @@ export default function AcademicCalendarView() {
     const startIso = zonedLocalToUtcIso(startLocal, effectiveZone);
     const endIso = zonedLocalToUtcIso(endLocal, effectiveZone);
     if (!startIso || !endIso) {
-      setFormError('Please provide valid start/end date/times and a valid timezone.');
+      setFormError('Please provide valid start/end date/times (excluding nonexistent DST gap times) and a valid timezone.');
       return;
     }
     if (new Date(endIso) <= new Date(startIso)) {
@@ -309,6 +288,7 @@ export default function AcademicCalendarView() {
       timezone: effectiveZone,
     };
 
+    const savedNavSeq = navigationSeqRef.current;
     setSubmitting(true);
     try {
       if (editingEvent) {
@@ -320,7 +300,9 @@ export default function AcademicCalendarView() {
       }
       setIsModalOpen(false);
       setEditingEvent(null);
-      await loadEvents();
+      if (savedNavSeq === navigationSeqRef.current) {
+        await loadEvents();
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setFormError(err.details?.length ? `${err.message}: ${err.details.join(', ')}` : err.message);
@@ -351,7 +333,7 @@ export default function AcademicCalendarView() {
   const eventsByDay = useMemo(() => {
     const map = new Map<string, CalendarEventResponseDto[]>();
     for (const ev of events) {
-      const keys = eachZonedDayKeyInRange(ev.startTime, ev.endTime, ev.timezone || DEFAULT_ZONE);
+      const keys = eachZonedDayKeyInRange(ev.startTime, ev.endTime, DEFAULT_ZONE);
       for (const key of keys) {
         const list = map.get(key) ?? [];
         if (!list.some((existing) => existing.id === ev.id)) {
@@ -363,86 +345,56 @@ export default function AcademicCalendarView() {
     return map;
   }, [events]);
 
-  const monthCells = useMemo(() => {
-    const firstOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
-    const lastOfMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0);
-    const gridStart = startOfWeekMonday(firstOfMonth);
-    const gridEnd = new Date(lastOfMonth);
-    const trailing = 7 - (gridEnd.getDay() === 0 ? 7 : gridEnd.getDay());
-    gridEnd.setDate(gridEnd.getDate() + trailing);
+  const monthCells = useMemo(() => getZonedMonthCells(anchorKey), [anchorKey]);
 
-    const days: { date: Date; inMonth: boolean }[] = [];
-    const cursor = new Date(gridStart);
-    while (cursor <= gridEnd) {
-      days.push({
-        date: new Date(cursor),
-        inMonth: cursor.getMonth() === anchorDate.getMonth(),
-      });
-      cursor.setDate(cursor.getDate() + 1);
-    }
-    return days;
-  }, [anchorDate]);
-
-  const weekDays = useMemo(() => {
-    const monday = startOfWeekMonday(anchorDate);
-    return Array.from({ length: 7 }, (_, idx) => {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + idx);
-      return d;
-    });
-  }, [anchorDate]);
+  const weekDayKeys = useMemo(() => getZonedWeekKeys(anchorKey), [anchorKey]);
 
   const upcomingWeekEvents = useMemo(() => {
-    const weekStart = startOfWeekMonday(anchorDate).getTime();
-    const weekEnd = endOfDay(
-      new Date(
-        new Date(weekStart).getFullYear(),
-        new Date(weekStart).getMonth(),
-        new Date(weekStart).getDate() + 6
-      )
-    ).getTime();
+    const weekStartKey = startOfWeekMondayKey(anchorKey);
+    const { from, to } = getZonedFetchRange(weekStartKey, 'WEEK', DEFAULT_ZONE);
+    const weekStartMs = new Date(from).getTime();
+    const weekEndMs = new Date(to).getTime();
 
     return [...events]
       .filter((ev) => {
         const t = new Date(ev.startTime).getTime();
-        return t >= weekStart && t <= weekEnd;
+        return t >= weekStartMs && t <= weekEndMs;
       })
       .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())
       .slice(0, 5);
-  }, [anchorDate, events]);
+  }, [anchorKey, events]);
 
   const periodHeading = useMemo(() => {
     if (viewMode === 'MONTH') {
-      return anchorDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      return formatZonedDateKeyLabel(anchorKey, DEFAULT_ZONE, { month: 'long', year: 'numeric' });
     }
     if (viewMode === 'WEEK') {
-      const start = weekDays[0];
-      const end = weekDays[6];
-      return `${start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString(
-        'en-US',
+      const startKey = weekDayKeys[0];
+      const endKey = weekDayKeys[6];
+      return `${formatZonedDateKeyLabel(startKey, DEFAULT_ZONE, { month: 'short', day: 'numeric' })} – ${formatZonedDateKeyLabel(
+        endKey,
+        DEFAULT_ZONE,
         { month: 'short', day: 'numeric', year: 'numeric' }
       )}`;
     }
-    const start = startOfDay(anchorDate);
-    const end = new Date(start);
-    end.setDate(start.getDate() + 13);
-    return `${start.toLocaleDateString('en-US', {
+    const endKey = addDaysToDateKey(anchorKey, 13);
+    return `${formatZonedDateKeyLabel(anchorKey, DEFAULT_ZONE, {
       month: 'short',
       day: 'numeric',
-    })} – ${end.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
-  }, [anchorDate, viewMode, weekDays]);
+    })} – ${formatZonedDateKeyLabel(endKey, DEFAULT_ZONE, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  }, [anchorKey, viewMode, weekDayKeys]);
 
   const eyebrowDateText = useMemo(() => {
-    const formatted = new Date().toLocaleDateString('en-GB', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
+    const formatted = formatZonedInstantLabel(
+      new Date().toISOString(),
+      DEFAULT_ZONE,
+      { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' },
+      'en-GB'
+    );
     return `${formatted}  ✦  YOUR CAMPUS, CONNECTED`;
   }, []);
 
-  const todayKey = dateKey(new Date());
+  const todayKey = zonedDateKey(new Date(), DEFAULT_ZONE);
 
   return (
     <div className="min-h-screen bg-[#f5f8f8] px-5 py-6 font-sans text-[#0f292e] antialiased sm:px-8">
@@ -516,7 +468,7 @@ export default function AcademicCalendarView() {
                   <button
                     key={mode}
                     type="button"
-                    onClick={() => setViewMode(mode)}
+                    onClick={() => handleViewModeChange(mode)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                       viewMode === mode
                         ? 'bg-[#00798c] text-white'
@@ -574,8 +526,7 @@ export default function AcademicCalendarView() {
 
               {/* Rounded Day Tiles */}
               <div className="grid grid-cols-7 gap-2">
-                {monthCells.map(({ date, inMonth }) => {
-                  const key = dateKey(date);
+                {monthCells.map(({ key, dayNumber, inMonth }) => {
                   const dayEvents = eventsByDay.get(key) ?? [];
                   const isToday = key === todayKey;
                   const isSelected = key === selectedDayKey;
@@ -604,7 +555,7 @@ export default function AcademicCalendarView() {
                               : 'text-[#aebcc0]'
                           }`}
                         >
-                          {date.getDate()}
+                          {dayNumber}
                         </span>
                         {dayEvents.length > 0 && (
                           <span className="text-[10px] font-semibold text-[#00798c]">
@@ -733,8 +684,7 @@ export default function AcademicCalendarView() {
             </div>
           ) : viewMode === 'WEEK' ? (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-7">
-              {weekDays.map((day) => {
-                const key = dateKey(day);
+              {weekDayKeys.map((key) => {
                 const dayEvents = eventsByDay.get(key) ?? [];
                 const isToday = key === todayKey;
 
@@ -750,14 +700,14 @@ export default function AcademicCalendarView() {
                     <div className="mb-2.5 flex items-center justify-between border-b border-[#e5eeed] pb-2">
                       <div>
                         <div className="text-[11px] font-bold uppercase tracking-wider text-[#64797e]">
-                          {day.toLocaleDateString('en-US', { weekday: 'short' })}
+                          {formatZonedDateKeyLabel(key, DEFAULT_ZONE, { weekday: 'short' })}
                         </div>
                         <div
                           className={`text-sm font-bold ${
                             isToday ? 'text-[#00798c]' : 'text-[#0b252a]'
                           }`}
                         >
-                          {day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                          {formatZonedDateKeyLabel(key, DEFAULT_ZONE, { month: 'short', day: 'numeric' })}
                         </div>
                       </div>
                       {isToday && (
@@ -851,7 +801,7 @@ export default function AcademicCalendarView() {
                           </span>
                         </div>
                         <div className="text-xs font-semibold text-[#00798c]">
-                          {new Date(ev.startTime).toLocaleDateString('en-US', {
+                          {formatZonedInstantLabel(ev.startTime, DEFAULT_ZONE, {
                             weekday: 'short',
                             month: 'short',
                             day: 'numeric',
@@ -900,10 +850,10 @@ export default function AcademicCalendarView() {
           ) : (
             <ul className="divide-y divide-[#edf3f2]">
               {upcomingWeekEvents.map((ev) => {
-                const startDate = new Date(ev.startTime);
-                const dayLabel = startDate
-                  .toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })
-                  .toUpperCase();
+                const dayLabel = formatZonedInstantLabel(ev.startTime, DEFAULT_ZONE, {
+                  weekday: 'short',
+                  day: 'numeric',
+                }).toUpperCase();
                 return (
                   <li
                     key={ev.id}

@@ -39,6 +39,12 @@ public class CalendarEventRequestDto {
     @Size(max = 64, message = "Timezone must not exceed 64 characters")
     private String timezone;
 
+    @Size(max = 64, message = "Local start time must not exceed 64 characters")
+    private String localStartTime;
+
+    @Size(max = 64, message = "Local end time must not exceed 64 characters")
+    private String localEndTime;
+
     public String getTitle() {
         return title;
     }
@@ -117,5 +123,21 @@ public class CalendarEventRequestDto {
 
     public void setTimezone(String timezone) {
         this.timezone = timezone;
+    }
+
+    public String getLocalStartTime() {
+        return localStartTime;
+    }
+
+    public void setLocalStartTime(String localStartTime) {
+        this.localStartTime = localStartTime;
+    }
+
+    public String getLocalEndTime() {
+        return localEndTime;
+    }
+
+    public void setLocalEndTime(String localEndTime) {
+        this.localEndTime = localEndTime;
     }
 }
