@@ -85,7 +85,7 @@ export default function BatchModal({
       await onSubmit({
         name: trimmedName,
         year: trimmedYear,
-        batchNumber: trimmedBatchNumber || undefined,
+        batchNumber: trimmedBatchNumber || null,
         degreeId,
       });
       onClose();
@@ -199,10 +199,14 @@ export default function BatchModal({
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+            <label
+              htmlFor="batch-number"
+              className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
+            >
               Batch Number (cohort)
             </label>
             <input
+              id="batch-number"
               type="text"
               value={batchNumber}
               maxLength={7}

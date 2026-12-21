@@ -150,11 +150,13 @@ class NoticePostgresIntegrationTest {
     }
 
     @Test
-    void flywayAppliedV1ThroughV7AndInstalledValidatedAudienceShapeConstraint() {
+    void flywayAppliedThroughV65AndInstalledValidatedAudienceShapeConstraint() {
         assertEquals(SCHEMA, jdbc.queryForObject("SELECT current_schema()", String.class));
         assertEquals(List.of("1", "2", "3", "4", "5", "6", "6.5"), jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL AND version::numeric <= 6.5 ORDER BY installed_rank",
                 String.class));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE NOT success", Integer.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM pg_constraint
                 WHERE conrelid = 'notices'::regclass AND conname = 'ck_notice_audience_shape' AND convalidated
