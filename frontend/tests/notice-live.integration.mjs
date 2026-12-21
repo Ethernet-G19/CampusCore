@@ -193,7 +193,7 @@ try {
   backend = start('java', [...launch,
     '--server.address=127.0.0.1', `--server.port=${backendPort}`,
     '--spring.jpa.hibernate.ddl-auto=validate', '--spring.flyway.clean-disabled=true',
-    '--spring.flyway.validate-on-migrate=true', '--spring.flyway.baseline-on-migrate=false', '--spring.flyway.target=5'], {
+    '--spring.flyway.validate-on-migrate=true', '--spring.flyway.baseline-on-migrate=false'], {
     cwd: path.join(root, 'backend'), env: { ...baseEnv, DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`,
       DB_USERNAME: dbUser, DB_PASSWORD: '', JWT_SECRET_KEY: key, JWT_EXPIRATION: '20000',
       MAIL_HOST: '127.0.0.1', MAIL_PORT: String(smtp.address().port), MAIL_USERNAME: 'ticket5@noticeboard.test',
@@ -208,9 +208,11 @@ try {
   await ready(`${origin}/dashboard/notices`, frontend, 307, () => frontendLog);
   console.log('PASS startup: production Next.js connected to the real local backend.');
 
-  await check('MIGRATIONS', 'Flyway V1–V5 and validated Noticeboard CHECK constraints', async () => {
+  await check('MIGRATIONS', 'Flyway complete schema (V1-V6 and later) and validated Noticeboard CHECK constraints', async () => {
     const versions = sql("SELECT version || ':' || success::text FROM public.flyway_schema_history ORDER BY installed_rank;").split('\n');
-    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true']);
+    assert.ok(versions.length >= 6, `Expected the full schema through at least V6 but got ${versions.join(', ')}`);
+    assert.deepEqual(versions.slice(0, 6), ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true']);
+    assert.ok(versions.every((v) => v.endsWith(':true')), `Failed migration found: ${versions.join(', ')}`);
     assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conrelid='public.notices'::regclass AND conname='ck_notice_faculty_audience' AND convalidated;"), '1');
   });
 
