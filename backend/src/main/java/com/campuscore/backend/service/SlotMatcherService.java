@@ -36,8 +36,10 @@ import java.util.UUID;
 public class SlotMatcherService {
 
     private static final String DEFAULT_ZONE = "Asia/Colombo";
+    private static final ZoneId DISCLOSURE_GRID_ZONE = ZoneId.of(DEFAULT_ZONE);
+    private static final int DISCLOSURE_GRID_MINUTES = 30;
     private static final long MAX_WINDOW_DAYS = 14L;
-    private static final int MIN_DURATION_MINUTES = 15;
+    private static final int MIN_DURATION_MINUTES = 30;
     private static final long MIN_PARTICIPANTS_FOR_PRIVACY = 3L;
 
     private final UserBusySlotRepository userBusySlotRepository;
@@ -113,7 +115,7 @@ public class SlotMatcherService {
 
         int minMinutes = request.getMinDurationMinutes() != null ? request.getMinDurationMinutes() : 0;
         if (minMinutes < MIN_DURATION_MINUTES) {
-            throw new CalendarValidationException("Minimum meeting duration must be at least 15 minutes.");
+            throw new CalendarValidationException("Minimum meeting duration must be at least 30 minutes.");
         }
 
         ZoneId targetZone = parseZone(request.getZoneId());
@@ -254,10 +256,31 @@ public class SlotMatcherService {
     }
 
     private void addIfSufficient(List<FreeSlotDto> target, Instant start, Instant end, Duration minDuration) {
-        Duration duration = Duration.between(start, end);
-        if (!duration.minus(minDuration).isNegative()) {
-            target.add(new FreeSlotDto(start, end, duration.toMinutes()));
+        Instant snappedStart = ceilToDisclosureGrid(start);
+        Instant snappedEnd = floorToDisclosureGrid(end);
+        if (!snappedEnd.isAfter(snappedStart)) {
+            return;
         }
+        Duration duration = Duration.between(snappedStart, snappedEnd);
+        if (!duration.minus(minDuration).isNegative()) {
+            target.add(new FreeSlotDto(snappedStart, snappedEnd, duration.toMinutes()));
+        }
+    }
+
+    private Instant ceilToDisclosureGrid(Instant instant) {
+        ZonedDateTime zdt = instant.atZone(DISCLOSURE_GRID_ZONE);
+        int flooredMinute = (zdt.getMinute() / DISCLOSURE_GRID_MINUTES) * DISCLOSURE_GRID_MINUTES;
+        ZonedDateTime floored = zdt.withMinute(flooredMinute).withSecond(0).withNano(0);
+        if (floored.toInstant().equals(instant)) {
+            return instant;
+        }
+        return floored.plusMinutes(DISCLOSURE_GRID_MINUTES).toInstant();
+    }
+
+    private Instant floorToDisclosureGrid(Instant instant) {
+        ZonedDateTime zdt = instant.atZone(DISCLOSURE_GRID_ZONE);
+        int flooredMinute = (zdt.getMinute() / DISCLOSURE_GRID_MINUTES) * DISCLOSURE_GRID_MINUTES;
+        return zdt.withMinute(flooredMinute).withSecond(0).withNano(0).toInstant();
     }
 
     private List<TimeInterval> mergeIntervals(List<TimeInterval> intervals) {

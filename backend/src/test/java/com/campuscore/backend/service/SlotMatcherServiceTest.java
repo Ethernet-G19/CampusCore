@@ -136,10 +136,10 @@ class SlotMatcherServiceTest {
         SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
 
         assertEquals(4L, res.participantCount());
-        // Free gaps: 09:00-09:30 (30m) and 11:00-12:10 (70m). 12:00-12:10 (10m) excluded.
+        // Free gaps: 09:00-09:30 (30m) and 11:00-12:10 quantized to 11:00-12:00 (60m). 12:00-12:10 excluded.
         assertEquals(2, res.freeSlots().size());
         assertEquals(30L, res.freeSlots().get(0).durationMinutes());
-        assertEquals(70L, res.freeSlots().get(1).durationMinutes());
+        assertEquals(60L, res.freeSlots().get(1).durationMinutes());
     }
 
     @Test
@@ -157,14 +157,14 @@ class SlotMatcherServiceTest {
     }
 
     @Test
-    void searchFreeSlots_rejectsDurationUnder15Minutes() {
+    void searchFreeSlots_rejectsDurationUnder30Minutes() {
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
 
         SlotMatchRequestDto req = new SlotMatchRequestDto();
         req.setFrom(Instant.parse("2026-11-19T04:00:00Z"));
         req.setTo(Instant.parse("2026-11-19T06:00:00Z"));
-        req.setMinDurationMinutes(10);
+        req.setMinDurationMinutes(20);
 
         assertThrows(CalendarValidationException.class,
                 () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));
@@ -349,5 +349,80 @@ class SlotMatcherServiceTest {
         SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
         assertEquals(0, res.freeSlots().size());
         org.junit.jupiter.api.Assertions.assertTrue(res.statusNote().contains("overlapping busy blocks"));
+    }
+
+    @Test
+    void searchFreeSlots_quantizesOddMinuteBusyBlockToFixed30MinuteGridInAsiaColombo() {
+        // Window: Friday Nov 20, 2026 08:00 to 13:00 Asia/Colombo (02:30 to 07:30 UTC)
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(5L);
+        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(calendarEventRepository.findEventsAffectingBatchInRange(
+                any(Instant.class), any(Instant.class), any(), any(), any()))
+                .thenReturn(List.of());
+
+        User user2 = new User();
+        user2.setId(UUID.randomUUID());
+        User user3 = new User();
+        user3.setId(UUID.randomUUID());
+
+        // Contributor 1 has an odd-minute busy block 09:17 - 10:43 Asia/Colombo
+        UserBusySlot oddSlot = new UserBusySlot();
+        oddSlot.setId(UUID.randomUUID());
+        oddSlot.setUser(actor);
+        oddSlot.setDayOfWeek((short) 5);
+        oddSlot.setStartTime(LocalTime.of(9, 17));
+        oddSlot.setEndTime(LocalTime.of(10, 43));
+        oddSlot.setZoneId("Asia/Colombo");
+        oddSlot.setActive(true);
+
+        // Contributors 2 and 3 overlap within the busy window (09:30 - 10:30)
+        UserBusySlot slot2 = new UserBusySlot();
+        slot2.setId(UUID.randomUUID());
+        slot2.setUser(user2);
+        slot2.setDayOfWeek((short) 5);
+        slot2.setStartTime(LocalTime.of(9, 30));
+        slot2.setEndTime(LocalTime.of(10, 30));
+        slot2.setZoneId("Asia/Colombo");
+        slot2.setActive(true);
+
+        UserBusySlot slot3 = new UserBusySlot();
+        slot3.setId(UUID.randomUUID());
+        slot3.setUser(user3);
+        slot3.setDayOfWeek((short) 5);
+        slot3.setStartTime(LocalTime.of(9, 30));
+        slot3.setEndTime(LocalTime.of(10, 30));
+        slot3.setZoneId("Asia/Colombo");
+        slot3.setActive(true);
+
+        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId()))
+                .thenReturn(List.of(oddSlot, slot2, slot3));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T02:30:00Z")); // 08:00 +05:30
+        req.setTo(Instant.parse("2026-11-20T07:30:00Z"));   // 13:00 +05:30
+        req.setMinDurationMinutes(30);
+        req.setZoneId("Asia/Colombo");
+
+        SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+
+        // Expected quantized free slots in Asia/Colombo: 08:00-09:00 (02:30-03:30Z) and 11:00-13:00 (05:30-07:30Z)
+        // Exact odd boundaries 09:17 and 10:43 are never exposed.
+        assertEquals(2, res.freeSlots().size());
+        assertEquals(Instant.parse("2026-11-20T02:30:00Z"), res.freeSlots().get(0).startTime());
+        assertEquals(Instant.parse("2026-11-20T03:30:00Z"), res.freeSlots().get(0).endTime());
+        assertEquals(60L, res.freeSlots().get(0).durationMinutes());
+        assertEquals(Instant.parse("2026-11-20T05:30:00Z"), res.freeSlots().get(1).startTime());
+        assertEquals(Instant.parse("2026-11-20T07:30:00Z"), res.freeSlots().get(1).endTime());
+        assertEquals(120L, res.freeSlots().get(1).durationMinutes());
+
+        java.time.ZoneId colombo = java.time.ZoneId.of("Asia/Colombo");
+        for (var free : res.freeSlots()) {
+            int startMin = free.startTime().atZone(colombo).getMinute();
+            int endMin = free.endTime().atZone(colombo).getMinute();
+            org.junit.jupiter.api.Assertions.assertTrue(startMin == 0 || startMin == 30);
+            org.junit.jupiter.api.Assertions.assertTrue(endMin == 0 || endMin == 30);
+        }
     }
 }
