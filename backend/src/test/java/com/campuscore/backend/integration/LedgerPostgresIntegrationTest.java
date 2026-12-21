@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(classes = BackendApplication.class, properties = {
         "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.clean-disabled=true",
         "spring.flyway.validate-on-migrate=true", "spring.flyway.baseline-on-migrate=false",
-        "spring.flyway.target=7", "spring.flyway.create-schemas=false"})
+        "spring.flyway.create-schemas=false"})
 class LedgerPostgresIntegrationTest {
     private static final String SCHEMA = "ledger_test_" + UUID.randomUUID().toString().replace("-", "");
     @DynamicPropertySource

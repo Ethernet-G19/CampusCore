@@ -1,4 +1,5 @@
 import { ApiError } from './api';
+import { requestWithRefresh as requestWithSessionRefresh } from './refresh-client';
 import type { LedgerEntry, LedgerScope, TransactionType } from '@/types/ledger';
 import type { LedgerContext } from '@/types/ledger-context';
 import { parseLedgerContext } from '@/lib/ledger-context';
@@ -29,23 +30,29 @@ export async function getLedgerContext(previewRole?: LedgerContext['role'], sign
   if (!context) throw new ApiError(502, 'Invalid response', 'The ledger context service returned an invalid response.');
   return context;
 }
-let refreshInFlight: Promise<void> | null = null;
-async function send(url: string, signal?: AbortSignal): Promise<Response> {
-  try { return await fetch(url, { method: 'GET', credentials: 'same-origin', cache: 'no-store', signal }); }
-  catch (error) { if (signal?.aborted) throw error; throw new ApiError(0, 'Connection failed', 'Unable to reach the ledger service.'); }
+async function sendLedgerRequest(url: string, options: RequestInit, connectionMessage: string): Promise<Response> {
+  try { return await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' }); }
+  catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new ApiError(0, 'Connection failed', connectionMessage);
+  }
 }
-async function refresh(): Promise<void> {
-  if (!refreshInFlight) refreshInFlight = (async () => {
-    let response: Response;
-    try { response = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin', cache: 'no-store' }); }
-    catch { throw new ApiError(0, 'Session error', 'Session renewal is unavailable.'); }
-    if (!response.ok) throw new ApiError(response.status, 'Session error', response.status === 401 ? 'Your session has expired. Please sign in again.' : 'Session renewal is unavailable.');
-  })().finally(() => { refreshInFlight = null; });
-  return refreshInFlight;
+
+async function sendWithSession(url: string, options: RequestInit, connectionMessage: string): Promise<Response> {
+  try {
+    return await requestWithSessionRefresh(url, options,
+      (target, request) => sendLedgerRequest(target, request, connectionMessage));
+  } catch (error) {
+    if (error instanceof ApiError && (error.error === 'Session Error' || error.error === 'Connection Failed')) {
+      throw new ApiError(error.status, 'Session error', error.status === 401
+        ? 'Your session has expired. Please sign in again.' : 'Session renewal is unavailable.');
+    }
+    throw error;
+  }
 }
+
 async function get(url: string, signal?: AbortSignal): Promise<unknown> {
-  let response = await send(url, signal);
-  if (response.status === 401) { await refresh(); if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); response = await send(url, signal); }
+  const response = await sendWithSession(url, { method: 'GET', signal }, 'Unable to reach the ledger service.');
   if (!response.ok) {
     const message = response.status === 401 ? 'Your session has expired. Please sign in again.' : response.status === 403 ? 'You do not have access to this ledger.' : 'Unable to load ledger data. Please try again.';
     throw new ApiError(response.status, 'Ledger request failed', message);
@@ -109,12 +116,8 @@ export function validateEntry(input: LedgerCreateRequest, receipt?: File | null)
   return null;
 }
 async function requestWithRefresh(url: string, options: RequestInit): Promise<Response> {
-  async function attempt() {
-    try { return await fetch(url, { ...options, credentials:'same-origin', cache:'no-store' }); }
-    catch (error) { if (options.signal?.aborted) throw error; throw new ApiError(0, 'Connection failed', 'The request could not be confirmed. Check the ledger before retrying.'); }
-  }
-  let response = await attempt();
-  if (response.status === 401) { await refresh(); if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError'); response = await attempt(); }
+  const response = await sendWithSession(url, options,
+    'The request could not be confirmed. Check the ledger before retrying.');
   if (!response.ok) {
     const message = response.status === 401 ? 'Your session has expired. Please sign in again.'
       : response.status === 403 ? 'You do not have access to this ledger.'

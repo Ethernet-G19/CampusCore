@@ -107,11 +107,22 @@ before(async () => {
   await ready(api + '/api/v1/session', backend, 401);
   const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
   await ready(origin + '/dashboard', next, 307);
-  assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success'), '1,2,3,4,5,6,6.5');
+  const versions = sql("SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank").split(/\r?\n/);
+  assert.deepEqual(versions.slice(0, 8), ['1', '2', '3', '4', '5', '6', '6.5', '7']);
   const admin = await account('SYSTEM_ADMIN');
   facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
   facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);
-  for (const role of Object.keys(roles).slice(1)) await account(role, facultyA.id);
+  const degree = await spring('/api/v1/degrees', { name: 'Ledger test degree', facultyId: facultyA.id }, admin, 201);
+  const batchId = randomUUID();
+  sql(`INSERT INTO batches (id, name, year, degree_id) VALUES ('${batchId}', 'Ledger test batch', '2026', '${degree.id}')`);
+  for (const role of Object.keys(roles).slice(1)) {
+    const actor = await account(role, facultyA.id);
+    if (role !== 'FACULTY_ADMIN') sql(`UPDATE users SET batch_id='${batchId}' WHERE email=${quote(actor.email)}`);
+  }
+  await spring('/api/v1/ledger', {
+    scope: 'BATCH', facultyId: facultyA.id, batchId, type: 'INCOME', amount: '25.00',
+    category: 'Fees', description: 'Workspace Ledger fixture', transactionDate: '2026-01-01',
+  }, actors.get('FACULTY_ADMIN'), 201);
   for (let i = 0; i < 7; i++) await spring('/api/v1/notices', { title: `T8A Academic ${i}`, content: `Persisted notice ${i}. ` + (i === 6 ? 'LongContent'.repeat(40) : 'Campus update.'), category: 'ACADEMIC', audience: 'GENERAL', facultyId: null }, admin, 201);
   await spring('/api/v1/notices', { title: 'Other faculty only', content: 'Must be scoped by Spring.', category: 'ACADEMIC', audience: 'FACULTY', facultyId: facultyB.id }, admin, 201);
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
@@ -124,6 +135,28 @@ after(async () => {
   for (const child of children.reverse()) if (child.exitCode === null && child.signalCode === null) await new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
   writeFileSync(path.join(output, 'spring.log'), redact(backendLog), { mode: 0o600 });
   writeFileSync(path.join(output, 'next.log'), redact(nextLog), { mode: 0o600 });
+});
+
+test('Ledger navigation and populated Student controls use authenticated sessions', async t => {
+  for (const role of Object.keys(roles)) {
+    const { page } = await open(t, role);
+    await visible(page.locator('header').getByText(actors.get(role).displayName, { exact: true }));
+    const link = page.getByRole('link', { name: 'Financial Ledger', exact: true });
+    if (role === 'SYSTEM_ADMIN') {
+      assert.equal(await link.count(), 0);
+      await page.goto(origin + '/dashboard/ledger');
+      assert.equal(new URL(page.url()).pathname, '/dashboard');
+      continue;
+    }
+    await link.click();
+    await page.waitForURL('**/dashboard/ledger');
+    assert.equal(await link.getAttribute('aria-current'), 'page');
+    if (role === 'STUDENT') {
+      await visible(page.getByRole('cell', { name: 'Batch transaction', exact: true }));
+      assert.equal(await page.getByRole('button', { name: /^Reverse\b/ }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Add entry', exact: true }).count(), 0);
+    }
+  }
 });
 
 for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]) test(`${role} ${width}px: identity, Home/feed, navigation, active state and Noticeboard`, async t => {
@@ -145,7 +178,7 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
   } else { assert.ok(main.x < 40); await menu(page); }
   await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Home' }));
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).count(), role === 'SYSTEM_ADMIN' ? 1 : 0);
-  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 7);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 6);
   assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true] a, #workspace-sidebar [aria-disabled=true] button').count(), 0);
   await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
   await page.waitForURL('**/dashboard/notices'); await settled(page); await visible(page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }));

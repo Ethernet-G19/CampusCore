@@ -28,7 +28,6 @@ const utilities: Destination[] = [
   { label: 'Lost & Found', icon: 'search' },
   { label: 'Facility Booking', icon: 'calendar' },
   { label: 'Free Slot Matcher', icon: 'clock' },
-  { label: 'Financial Ledger', icon: 'wallet' },
 ];
 
 function NavigationGroup({
@@ -147,7 +146,9 @@ export default function WorkspaceShell({ children }: { children: React.ReactNode
             </div>
             <button ref={closeButton} type="button" onClick={() => { setMobileOpen(false); menuButton.current?.focus(); }} aria-label="Close menu" className="ml-auto rounded-lg p-2 text-slate-500 lg:hidden">×</button>
           </div>
-          <NavigationGroup title="Workspace" items={workspace} pathname={pathname} close={navigate} />
+          <NavigationGroup title="Workspace" items={identity && ['FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP', 'STUDENT'].includes(identity.role)
+              ? [...workspace, { label: 'Financial Ledger', icon: 'wallet', href: '/dashboard/ledger' }]
+              : workspace} pathname={pathname} close={navigate} />
           <NavigationGroup title="Campus Utilities" items={utilities} pathname={pathname} close={navigate} />
           <div className="border-t border-[#E8EEF2] px-4 py-4">
             <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#728496]">Admin Hub</p>
