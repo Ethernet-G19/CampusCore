@@ -19,6 +19,7 @@ import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @org.springframework.test.context.TestPropertySource(properties = {
@@ -91,7 +92,10 @@ class SecurityRegressionTest {
         mvc.perform(get("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isOk());
         mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isForbidden());
         user.setRole(Role.MAIN_REP);
-        mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isForbidden());
+                // Reps now reach the service; NoticeService enforces per audience (see NoticeEndpointSecurityTest).
+        mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isOk());
+        user.setRole(Role.SUB_REP);
+        mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isOk());
         user.setRole(Role.FACULTY_ADMIN);
         mvc.perform(post("/api/v1/notices").header("Authorization", bearer)).andExpect(status().isOk());
         user.setRole(Role.SYSTEM_ADMIN);
