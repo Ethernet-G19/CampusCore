@@ -19,7 +19,9 @@ public class CurrentSessionService {
         User user = users.findWithOrganizationByEmailIgnoreCase(principalEmail)
                 .filter(User::isEnabled).orElseThrow(() -> new BadCredentialsException("Invalid session"));
         var faculty = user.getFaculty();
+        var batch = user.getBatch();
         return new CurrentSessionDto(user.getFirstName() + " " + user.getLastName(), user.getRole(),
-                faculty == null ? null : faculty.getId(), faculty == null ? null : faculty.getName());
+                faculty == null ? null : faculty.getId(), faculty == null ? null : faculty.getName(),
+                batch == null ? null : batch.getId(), batch == null ? null : batch.getName());
     }
 }
