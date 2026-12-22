@@ -1,10 +1,11 @@
 import type { NoticeCategory, NoticeRequestDto, NoticeResponseDto } from '@/types/notice';
 import { isNoticeCategory, parseNoticeList, parseNoticeRequest, parseNoticeResponse } from '@/lib/notice-contract';
 import { ApiError } from './api';
-import type { NoticeContext } from '@/types/notice-context';
-import { parseNoticeContext } from '@/lib/notice-context';
-
+import type { NoticeContext, NoticeDegree } from '@/types/notice-context';
+import { parseNoticeContext, parseNoticeDegrees } from '@/lib/notice-context';
 import { requestWithRefresh } from './refresh-client';
+
+
 
 async function noticeRequest(url: string, options: RequestInit): Promise<unknown> {
   const response = await requestWithRefresh(url, options);
@@ -41,4 +42,16 @@ export async function getNoticeContext(): Promise<NoticeContext> {
   const context = parseNoticeContext(await noticeRequest('/api/notices/context', { method: 'GET' }));
   if (!context) throw new ApiError(502, 'Bad Gateway', 'Invalid Noticeboard permissions response');
   return context;
+}
+
+export async function deleteNotice(noticeId: string): Promise<void> {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(noticeId)) throw new ApiError(400, 'Bad Request', 'Invalid notice');
+  await noticeRequest(`/api/notices/${noticeId}`, { method: 'DELETE' });
+}
+
+export async function getNoticeDegrees(): Promise<NoticeDegree[]> {
+  const degrees = parseNoticeDegrees(await noticeRequest('/api/notices/degrees', { method: 'GET' }));
+  if (!degrees) throw new ApiError(502, 'Bad Gateway', 'Invalid degree options response');
+  return degrees;
 }

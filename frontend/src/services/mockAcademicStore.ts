@@ -68,6 +68,7 @@ export function validateMockWrite(
   if ("degreeId" in payload) {
     if (!data.degrees.some((d) => d.id === payload.degreeId)) throw new Error("Please select an existing parent degree.");
     if (!/^\d{4}$/.test(payload.year)) throw new Error("Year must be a 4-digit number.");
+        if (payload.batchNumber && !/^B\d{1,6}$/.test(payload.batchNumber)) throw new Error("Batch number must look like B24.");
   }
   const duplicate = items.some((item) => item.id !== id && item.name.toLowerCase() === name.toLowerCase()
     && (!("facultyId" in payload) || ("facultyId" in item && item.facultyId === payload.facultyId))

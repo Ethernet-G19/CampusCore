@@ -161,9 +161,10 @@ async function uiReview(actor, booking, verb) {
 try {
   await setup();
   browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
-  await check('DATABASE', 'Actual isolated PostgreSQL, V1–V5/V8 and exclusion constraint', async () => {
-    assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;'), '1,2,3,4,5,8');
-    assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conname='ex_facility_bookings_approved_overlap' AND contype='x';"), '1');
+  await check('DATABASE', 'Actual isolated PostgreSQL, exact history through V8 and validated exclusion constraint', async () => {
+    assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;'), '1,2,3,4,5,6,6.5,7,8');
+    assert.equal(sql('SELECT count(*) FROM flyway_schema_history WHERE NOT success;'), '0');
+    assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conname='ex_facility_bookings_approved_overlap' AND contype='x' AND convalidated;"), '1');
     assert.equal(sql("SELECT count(*) FROM pg_extension WHERE extname='btree_gist';"), '1');
     assert.equal(sql("SELECT count(DISTINCT role) FROM users;"), '5');
   });
@@ -312,7 +313,7 @@ try {
     assert.equal(created.status, 201); assert.equal((await call(pages.main, '/api/notices', 'POST', { title, content: 'Denied', category: 'ACADEMIC', audience: 'FACULTY', facultyId: fixtures.facultyA.id })).status, 403);
     assert.ok((await call(pages.studentA, '/api/notices?category=ACADEMIC')).data.some((n) => n.id === created.data.id));
     assert.ok(!(await call(pages.studentB, '/api/notices?category=ACADEMIC')).data.some((n) => n.id === created.data.id));
-    await pages.studentA.page.goto(origin + '/dashboard/notices'); await pages.studentA.page.getByRole('heading', { name: title, exact: true }).waitFor();
+    await pages.studentA.page.goto(origin + '/dashboard/notices'); await pages.studentA.page.getByRole('button', { name: 'Campus Life', exact: true }).click(); await pages.studentA.page.getByRole('heading', { name: title, exact: true }).waitFor();
   });
   await check('INVITATION_BROWSER', 'Real SMTP invitation, browser activation and password login', async () => {
     const actor = fixtures.actors.main; const auth = await spring('/api/v1/auth/login', { email: actor.email, password: actor.password });

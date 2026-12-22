@@ -23,6 +23,7 @@ export default function BatchModal({
 }: BatchModalProps) {
   const [name, setName] = useState("");
   const [year, setYear] = useState("");
+  const [batchNumber, setBatchNumber] = useState("");
   const [degreeId, setDegreeId] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -31,10 +32,12 @@ export default function BatchModal({
     if (editingBatch) {
       setName(editingBatch.name);
       setYear(editingBatch.year);
+      setBatchNumber(editingBatch.batchNumber ?? "");
       setDegreeId(editingBatch.degreeId);
     } else {
       setName("");
       setYear(new Date().getFullYear().toString());
+      setBatchNumber("");
       setDegreeId(defaultDegreeId || (degrees.length > 0 ? degrees[0].id : ""));
     }
     setError("");
@@ -65,6 +68,12 @@ export default function BatchModal({
       return;
     }
 
+    const trimmedBatchNumber = batchNumber.trim().toUpperCase();
+    if (trimmedBatchNumber && !/^B\d{1,6}$/.test(trimmedBatchNumber)) {
+      setError("Batch number must look like B24.");
+      return;
+    }
+
     if (!degreeId) {
       setError("Please select a parent degree program.");
       return;
@@ -76,6 +85,7 @@ export default function BatchModal({
       await onSubmit({
         name: trimmedName,
         year: trimmedYear,
+        batchNumber: trimmedBatchNumber || null,
         degreeId,
       });
       onClose();
@@ -186,6 +196,31 @@ export default function BatchModal({
                 4-digit regex
               </p>
             </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="batch-number"
+              className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1"
+            >
+              Batch Number (cohort)
+            </label>
+            <input
+              id="batch-number"
+              type="text"
+              value={batchNumber}
+              maxLength={7}
+              disabled={isSubmitting}
+              onChange={(e) => {
+                setBatchNumber(e.target.value);
+                if (error) setError("");
+              }}
+              placeholder="e.g. B24"
+              className="w-full px-4 py-2.5 rounded-lg bg-[#f4f7f9] border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 font-mono focus:outline-none focus:border-[#00838f] disabled:opacity-60"
+            />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Use the same number (e.g. B24) for every degree in one cohort. Optional.
+            </p>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100">

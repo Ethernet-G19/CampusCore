@@ -197,10 +197,11 @@ test('expired access with refresh cookie routes through server refresh', async (
   assert.equal(new URL(response.headers.get('location')).pathname, '/auth/refresh');
 });
 
+
 for (const headers of [{ 'next-router-prefetch': '1' }, { purpose: 'prefetch' }, { 'sec-purpose': 'prefetch;prerender' }]) {
   for (const access of ['', 'campuscore_token=invalid; ']) test(`unauthenticated prefetch ${Object.keys(headers)[0]} ${access ? 'invalid' : 'missing'} access has no refresh side effects`, async () => {
     globalThis.fetch = () => assert.fail('Prefetch must not contact authentication service');
-    const response = await load('src/middleware.ts').middleware(new NextRequest('https://campus.test/dashboard/bookings', {
+    const response = await load('src/middleware.ts').middleware(new NextRequest('https://campus.test/dashboard/notices', {
       headers: { ...headers, cookie: access + 'campuscore_refresh=private-test-placeholder' },
     }));
     assert.equal(response.status, 401); assert.equal(response.headers.get('cache-control'), 'no-store');

@@ -24,6 +24,8 @@ export interface DegreeResponseDto {
 export interface BatchRequestDto {
   name: string;
   year: string;
+  /** Omit to keep the stored number on update; send null to clear it. */
+  batchNumber?: string | null;
   degreeId: string;
 }
 
@@ -31,6 +33,7 @@ export interface BatchResponseDto {
   id: string;
   name: string;
   year: string;
+  batchNumber?: string | null;
   degreeId: string;
   degreeName: string;
 }

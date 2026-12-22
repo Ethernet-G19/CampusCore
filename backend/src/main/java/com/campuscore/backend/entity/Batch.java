@@ -41,6 +41,14 @@ public class Batch {
     @Column(name = "year", nullable = false, length = 4)
     private String year;
 
+    /**
+     * Cohort identity (e.g. "B24"). Shared by the degree-specific batch rows of one
+     * intake. Optional: null means the batch has no cohort and receives no cohort notices.
+     */
+    @Pattern(regexp = "^B\\d{1,6}$", message = "Batch number must look like B24")
+    @Column(name = "batch_number", length = 20)
+    private String batchNumber;
+
     @NotNull(message = "Degree is required")
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "degree_id", nullable = false)
@@ -59,6 +67,14 @@ public class Batch {
         this.id = id;
         this.name = name;
         this.year = year;
+        this.degree = degree;
+    }
+
+    public Batch(UUID id, String name, String year, String batchNumber, Degree degree) {
+        this.id = id;
+        this.name = name;
+        this.year = year;
+        this.batchNumber = batchNumber;
         this.degree = degree;
     }
 
@@ -84,6 +100,14 @@ public class Batch {
 
     public void setYear(String year) {
         this.year = year;
+    }
+
+    public String getBatchNumber() {
+        return batchNumber;
+    }
+
+    public void setBatchNumber(String batchNumber) {
+        this.batchNumber = batchNumber;
     }
 
     public Degree getDegree() {

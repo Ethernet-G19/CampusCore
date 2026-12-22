@@ -60,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Real PostgreSQL, Flyway, services, JWT filter and REST controllers; no storage/security mocks. */
 @EnabledIfEnvironmentVariable(named = "T8B_POSTGRES_TESTS", matches = "true")
-@SpringBootTest(properties = "logging.level.root=WARN")
+@SpringBootTest(classes = com.campuscore.backend.BackendApplication.class, properties = "logging.level.root=WARN")
 @AutoConfigureMockMvc
 class FacilityBookingPostgresIntegrationTest {
     @DynamicPropertySource
@@ -106,8 +106,8 @@ class FacilityBookingPostgresIntegrationTest {
 
     @Test
     void freshMigrationInstallsV8ExtensionAndNamedExclusionConstraint() {
-        assertEquals(List.of("1", "2", "3", "4", "5", "8"), jdbc.queryForList(
-                "select version from flyway_schema_history where success and version is not null order by installed_rank", String.class));
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "6.5", "7", "8"), jdbc.queryForList(
+                "select case when success then version else 'FAILED' end from flyway_schema_history where version is not null or not success order by installed_rank", String.class));
         assertEquals(1, jdbc.queryForObject("select count(*) from pg_extension where extname='btree_gist'", Integer.class));
         assertEquals(1, jdbc.queryForObject("select count(*) from pg_constraint where conname='ex_facility_bookings_approved_overlap' and contype='x'", Integer.class));
     }

@@ -33,6 +33,7 @@ export default function BatchTable({
         !q ||
         b.name.toLowerCase().includes(q) ||
         b.year.toLowerCase().includes(q) ||
+        (b.batchNumber && b.batchNumber.toLowerCase().includes(q)) ||
         (b.degreeName && b.degreeName.toLowerCase().includes(q));
       return matchesDegree && matchesSearch;
     });
@@ -55,7 +56,7 @@ export default function BatchTable({
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search by cohort name or year"
+                placeholder="Search by cohort name, number or year"
                 className="flex-1 px-4 py-2.5 rounded-lg bg-[#f4f7f9] border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#00838f] focus:bg-white transition-all"
               />
               <select
@@ -87,6 +88,7 @@ export default function BatchTable({
             <thead className="bg-[#e0f4f4] text-[#006d77] uppercase text-[10px] font-bold tracking-wider">
               <tr>
                 <th className="py-3 px-5">BATCH / COHORT</th>
+                <th className="py-3 px-5">BATCH NO.</th>
                 <th className="py-3 px-5">INTAKE YEAR</th>
                 <th className="py-3 px-5">DEGREE PROGRAMME</th>
                 <th className="py-3 px-5">STATUS</th>
@@ -96,7 +98,7 @@ export default function BatchTable({
             <tbody className="divide-y divide-slate-100">
               {filteredBatches.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-slate-400">
+                  <td colSpan={6} className="py-10 text-center text-slate-400">
                     No student batches found.
                   </td>
                 </tr>
@@ -108,6 +110,15 @@ export default function BatchTable({
                   >
                     <td className="py-3.5 px-5 font-medium text-slate-900">
                       {batch.name}
+                    </td>
+                    <td className="py-3.5 px-5">
+                      {batch.batchNumber ? (
+                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#e0f7f6] text-[#006d77]">
+                          {batch.batchNumber}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">Not set</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-5">
                       <span className="inline-block px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#e0f7f6] text-[#006d77]">

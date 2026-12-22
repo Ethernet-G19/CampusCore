@@ -104,13 +104,23 @@ def prepare(args):
 
 def regressions(path, state, selector):
     runtime = path.parent; db = new_db(state); iam = new_db(state, 'iam_'); notice = new_db(state, 'notice_')
+    ledger = new_db(state, 'ledger_')
     (Path(state['data'])/'t8b-disposable-database').write_text(db)
     url = lambda name: f"jdbc:postgresql://127.0.0.1:{state['pgPort']}/{name}"
     env = base_env(); env.update({'T8B_POSTGRES_TESTS':'true', 'T8B_TEST_DB_URL':url(db), 'T8B_TEST_DB_USERNAME':'t8b_bootstrap',
         'T8B_TEST_DB_PASSWORD':state['dbPassword'], 'T8B_TEST_PGDATA':state['data'], 'IAM_INTEGRATION_TESTS':'true',
         'IAM_TEST_DB_URL':url(iam), 'IAM_TEST_DB_USER':'t8b_bootstrap', 'IAM_TEST_DB_PASSWORD':state['dbPassword'],
         'NOTICEBOARD_POSTGRES_TESTS':'true', 'NOTICEBOARD_TEST_DB_URL':url(notice), 'NOTICEBOARD_TEST_DB_USERNAME':'t8b_bootstrap',
-        'NOTICEBOARD_TEST_DB_PASSWORD':state['dbPassword']})
+        'NOTICEBOARD_TEST_DB_PASSWORD':state['dbPassword'],
+        'LEDGER_POSTGRES_TESTS':'true', 'LEDGER_TEST_DB_URL':url(ledger), 'LEDGER_TEST_DB_USERNAME':'t8b_bootstrap',
+        'LEDGER_TEST_DB_PASSWORD':state['dbPassword']})
+    browser = os.environ.get('PLAYWRIGHT_EXECUTABLE_PATH')
+    module = os.environ.get('PLAYWRIGHT_MODULE')
+    if browser and module:
+        fixture = runtime/('iam-fixture-' + uuid.uuid4().hex + '.json')
+        fixture.touch(mode=0o600, exist_ok=False)
+        env.update({'IAM_NEXT_INTEGRATION':'true', 'IAM_TEST_FIXTURE_PATH':str(fixture), 'IAM_BROWSER_TESTS':'true',
+            'IAM_PLAYWRIGHT_MODULE':module, 'IAM_BROWSER_EXECUTABLE':browser})
     logfile = runtime/('regressions-' + uuid.uuid4().hex[:8] + '.log')
     with logfile.open('w') as output:
         command = ['mvn', '-B', '-ntp'] + ([f'-Dtest={selector}', 'test'] if selector else ['package'])
@@ -164,7 +174,7 @@ def start(path,state):
         'MAIL_HOST':'127.0.0.1','MAIL_PORT':str(state['smtpPort']),'MAIL_USERNAME':'local@t8b.test','MAIL_PASSWORD':'',
         'MAIL_SMTP_AUTH':'false','MAIL_STARTTLS_ENABLE':'false','MAIL_STARTTLS_REQUIRED':'false',
         'MAGIC_LINK_BASE_URL':f"http://localhost:{state['frontendPort']}", 'LOGGING_LEVEL_ORG_SPRINGFRAMEWORK':'WARN',
-        'LOGGING_LEVEL_ORG_HIBERNATE':'WARN'})
+        'LOGGING_LEVEL_ORG_HIBERNATE':'WARN', 'STORAGE_DIRECTORY':str(runtime/'receipts')})
     start_child(state,'backend',['java','-jar',str(ROOT/'backend/target/backend-0.0.1-SNAPSHOT.jar'),
         '--server.address=127.0.0.1',f"--server.port={state['backendPort']}",'--spring.flyway.clean-disabled=true',
         '--spring.flyway.baseline-on-migrate=false','--spring.jpa.hibernate.ddl-auto=validate'],ROOT/'backend',env)
@@ -176,6 +186,30 @@ def start(path,state):
     write_private(path,state);ready(f"http://localhost:{state['frontendPort']}/auth/login",200)
     print(f"Running actual Next.js at http://localhost:{state['frontendPort']}; Spring at loopback port {state['backendPort']}.")
 
+def browser_test(action, path, state):
+    env = base_env()
+    for name in ('PLAYWRIGHT_MODULE', 'PLAYWRIGHT_EXECUTABLE_PATH'):
+        if name in os.environ:
+            env[name] = os.environ[name]
+    env['T8B_LIVE_STATE_PATH'] = str(path)
+    scripts = {
+        'browser': ['tests/booking-live.integration.mjs'],
+        'cross-browser': ['tests/cross-module-live.integration.mjs'],
+        'notice-browser': ['tests/notice-live.integration.mjs'],
+        'workspace-browser': ['--test', 'tests/workspace-live.integration.mjs'],
+    }
+    if action == 'notice-browser':
+        env.update({'NOTICEBOARD_LIVE_TESTS':'true', 'NOTICEBOARD_PG_PORT':str(state['pgPort']),
+            'NOTICEBOARD_PG_BIN':state['pgBin'], 'NOTICEBOARD_PG_USER':'t8b_bootstrap',
+            'NOTICEBOARD_PG_PASSWORD':state['dbPassword'],
+            'NOTICEBOARD_LIVE_DB':'campuscore_noticeboard_live_' + uuid.uuid4().hex[:8] + '_test'})
+    elif action == 'workspace-browser':
+        env.update({'T8A_LIVE_TESTS':'true', 'T8A_PG_PORT':str(state['pgPort']), 'T8A_PG_BIN':state['pgBin'],
+            'T8A_PG_USER':'t8b_bootstrap', 'T8A_PG_PASSWORD':state['dbPassword'],
+            'T8A_ARTIFACTS':str(path.parent/'workspace-evidence')})
+    return subprocess.call(['node', *scripts[action]], cwd=ROOT/'frontend', env=env)
+
+
 def stop(state):
     for name in ('frontend','backend','smtp'):
         pid=state.get('pids',{}).get(name)
@@ -184,21 +218,30 @@ def stop(state):
             # Never signal a reused PID belonging to another application.
             code_root=Path(state.get('codeRoot',str(ROOT)))
             expected=str(code_root) if name!='smtp' else str(code_root/'backend/scripts/verify_t8b_fullstack.py')
-            if expected in command:
+            verified = expected in command
+            if name == 'frontend' and command.strip().startswith('next-server '):
+                # Next replaces its argv after launch. Check the process working directory as well.
+                from shutil import which
+                if which('lsof'):
+                    cwd = subprocess.run(['lsof','-a','-p',str(pid),'-d','cwd','-Fn'],
+                                         capture_output=True,text=True).stdout.splitlines()
+                    verified = ('n'+str(code_root/'frontend')) in cwd
+            if verified:
                 try: os.kill(pid,signal.SIGTERM)
                 except ProcessLookupError: pass
     subprocess.run([str(Path(state['pgBin'])/'pg_ctl'),'-D',state['data'],'-m','fast','-w','stop'],check=True)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('prepare','regressions','build','start','browser','smtp','stop'))
+    browser_actions = ('browser', 'cross-browser', 'notice-browser', 'workspace-browser')
+    parser.add_argument('action',choices=('prepare','regressions','build','start','smtp','stop', *browser_actions))
     parser.add_argument('--pg-bin',type=Path,default=Path('/Applications/Postgres.app/Contents/Versions/18/bin'))
     parser.add_argument('--state',type=Path);parser.add_argument('--test')
     args=parser.parse_args()
     if args.action=='prepare':prepare(args);return 0
     if args.state is None:parser.error('--state is required')
     state=load(args.state)
-    if args.action in ('regressions','start','browser','stop'):verify_cluster(state)
+    if args.action in ('regressions','start','stop', *browser_actions):verify_cluster(state)
     if args.action=='regressions':return regressions(args.state,state,args.test)
     if args.action=='build':
         env=base_env();env.update({'NEXT_PUBLIC_API_URL':'/api/v1',
@@ -210,11 +253,8 @@ def main():
         socketserver.ThreadingTCPServer.allow_reuse_address=True
         with socketserver.ThreadingTCPServer(('127.0.0.1',state['smtpPort']),MailHandler) as server:
             server.inbox=args.state.parent/'mail';server.serve_forever()
-    elif args.action=='browser':
-        env=base_env();env['T8B_LIVE_STATE_PATH']=str(args.state)
-        for name in ('PLAYWRIGHT_MODULE','PLAYWRIGHT_EXECUTABLE_PATH'):
-            if name in os.environ:env[name]=os.environ[name]
-        return subprocess.call(['node','tests/booking-live.integration.mjs'],cwd=ROOT/'frontend',env=env)
+    elif args.action in browser_actions:
+        return browser_test(args.action, args.state, state)
     return 0
 
 if __name__=='__main__':raise SystemExit(main())
