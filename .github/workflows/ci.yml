@@ -47,6 +47,11 @@ jobs:
       IAM_TEST_DB_URL: jdbc:postgresql://localhost:5432/campuscore_ci_test
       IAM_TEST_DB_USER: ci_user
       IAM_TEST_DB_PASSWORD: ci_throwaway_password
+      # Ledger PostgreSQL test (opt-in, so we switch it on)
+      LEDGER_POSTGRES_TESTS: "true"
+      LEDGER_TEST_DB_URL: jdbc:postgresql://localhost:5432/campuscore_ci_test
+      LEDGER_TEST_DB_USERNAME: ci_user
+      LEDGER_TEST_DB_PASSWORD: ci_throwaway_password
 
     defaults:
       run:
@@ -127,12 +132,20 @@ jobs:
       #   tests/notice-ui.test.mjs
       #   tests/live-auth.integration.mjs
       #   tests/notice-live.integration.mjs
+      #   tests/workspace-live.integration.mjs
       - name: Unit tests (browser/live runners excluded, see comment above)
         run: >-
           node --test
           tests/auth.test.mjs
+          tests/batch-payload.test.mjs
           tests/notice.test.mjs
+          tests/notice-batch-contract.test.mjs
           tests/notice-context.test.mjs
+          tests/notice-delete-proxy.test.mjs
+          tests/notice-tabs.test.mjs
+          tests/poll-proxy.test.mjs
+          tests/refresh-shared.test.mjs
+          tests/workspace-shell.test.mjs
 
       - name: Production build
         run: npm run build
