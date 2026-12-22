@@ -16,6 +16,7 @@ import com.campuscore.backend.exception.DuplicateResourceException;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.FacultyRepository;
 import com.campuscore.backend.repository.LedgerEntryRepository;
+import com.campuscore.backend.repository.LedgerTotals;
 import com.campuscore.backend.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -264,21 +265,20 @@ class LedgerServiceTest {
     void facultySummaryUsesFacultyOnlyTotals() {
         actor(Role.FACULTY_ADMIN);
         when(faculties.existsById(faculty.getId())).thenReturn(true);
-        when(entries.sumFacultyEntriesByType(faculty.getId(), LedgerTransactionType.INCOME)).thenReturn(new BigDecimal("12.50"));
-        when(entries.sumFacultyEntriesByType(faculty.getId(), LedgerTransactionType.EXPENSE)).thenReturn(new BigDecimal("2.25"));
+        when(entries.summarize(LedgerScope.FACULTY, faculty.getId(), null))
+                .thenReturn(new LedgerTotals(new BigDecimal("12.50"), new BigDecimal("2.25")));
         LedgerSummaryResponseDto result = service.getSummary(LedgerScope.FACULTY, faculty.getId(), null, email);
         assertEquals("10.25", result.netBalance());
-        verify(entries, never()).sumBatchEntriesByType(any(), any(), any());
+        verify(entries).summarize(LedgerScope.FACULTY, faculty.getId(), null);
+        verifyNoMoreInteractions(entries);
     }
 
     @Test
     void summaryKeepsPlainDecimalStringsForLargeTotalsAndNegativeBalances() {
         actor(Role.FACULTY_ADMIN);
         when(faculties.existsById(faculty.getId())).thenReturn(true);
-        when(entries.sumFacultyEntriesByType(faculty.getId(), LedgerTransactionType.INCOME))
-                .thenReturn(new BigDecimal("1000000000000.05"));
-        when(entries.sumFacultyEntriesByType(faculty.getId(), LedgerTransactionType.EXPENSE))
-                .thenReturn(new BigDecimal("1000000000000.10"));
+        when(entries.summarize(LedgerScope.FACULTY, faculty.getId(), null))
+                .thenReturn(new LedgerTotals(new BigDecimal("1000000000000.05"), new BigDecimal("1000000000000.10")));
         var result = service.getSummary(LedgerScope.FACULTY, faculty.getId(), null, email);
         assertEquals("1000000000000.05", result.totalIncome());
         assertEquals("1000000000000.10", result.totalExpenses());
@@ -324,10 +324,8 @@ class LedgerServiceTest {
                 .thenReturn(new PageImpl<>(List.of(entry), pageable, 1));
         when(entries.findReversedEntryIds(List.of(entryId), LedgerScope.BATCH, faculty.getId(), batch.getId()))
                 .thenReturn(List.of());
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.INCOME))
-                .thenReturn(new BigDecimal("123.40"));
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.EXPENSE))
-                .thenReturn(new BigDecimal("23.15"));
+        when(entries.summarize(LedgerScope.BATCH, faculty.getId(), batch.getId()))
+                .thenReturn(new LedgerTotals(new BigDecimal("123.40"), new BigDecimal("23.15")));
 
         var result = service.listEntries(LedgerScope.BATCH, faculty.getId(), batch.getId(), null, null,
                 null, null, pageable, email).getContent().get(0);
@@ -367,10 +365,8 @@ class LedgerServiceTest {
         when(batches.findById(batch.getId())).thenReturn(Optional.of(batch));
         when(entries.findBatchEntries(faculty.getId(), batch.getId(), null, null, null, null, PageRequest.of(0, 10)))
                 .thenReturn(new PageImpl<>(List.of()));
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.INCOME))
-                .thenReturn(BigDecimal.ONE);
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.EXPENSE))
-                .thenReturn(BigDecimal.ZERO);
+        when(entries.summarize(LedgerScope.BATCH, faculty.getId(), batch.getId()))
+                .thenReturn(new LedgerTotals(BigDecimal.ONE, BigDecimal.ZERO));
         for (Role role : List.of(Role.MAIN_REP, Role.SUB_REP)) {
             actor(role);
             assertTrue(service.listEntries(LedgerScope.BATCH, faculty.getId(), batch.getId(),

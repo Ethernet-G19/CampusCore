@@ -26,7 +26,8 @@ const key = randomBytes(64).toString('base64');
 const children = [], actors = new Map(), privateValues = new Set([key, ...(dbPassword ? [dbPassword] : [])]);
 const roles = { SYSTEM_ADMIN: 'System Administrator', FACULTY_ADMIN: 'Faculty Administrator', MAIN_REP: 'Main Representative', SUB_REP: 'Sub Representative', STUDENT: 'Student' };
 const environments = Object.fromEntries(['PATH', 'HOME', 'JAVA_HOME', 'TMPDIR', 'LANG', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
-let browser, origin, api, backendLog = '', nextLog = '', facultyA, facultyB;
+let browser, origin, api, backendLog = '', nextLog = '', facultyA, facultyB, batchId, receiptlessEntry, entryWithReceipt;
+const receiptBytes = Buffer.from('%PDF-1.7\nTest receipt\n');
 const redact = value => {
   let result = String(value);
   for (const secret of privateValues) result = result.replaceAll(secret, '[REDACTED]');
@@ -102,7 +103,7 @@ before(async () => {
   const backendPort = await port(), nextPort = await port();
   api = `http://127.0.0.1:${backendPort}`; origin = `http://localhost:${nextPort}`;
   const backend = start('java', ['-jar', path.resolve('../backend/target/backend-0.0.1-SNAPSHOT.jar'), '--server.address=127.0.0.1', `--server.port=${backendPort}`, '--spring.flyway.clean-disabled=true', '--spring.flyway.baseline-on-migrate=false'], path.resolve('../backend'), {
-    DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`, DB_USERNAME: pgUser, DB_PASSWORD: dbPassword, JWT_SECRET_KEY: key, JWT_EXPIRATION: '900000', MAIL_HOST: '127.0.0.1', MAIL_PORT: '1',
+    DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`, DB_USERNAME: pgUser, DB_PASSWORD: dbPassword, JWT_SECRET_KEY: key, JWT_EXPIRATION: '900000', MAIL_HOST: '127.0.0.1', MAIL_PORT: '1', STORAGE_DIRECTORY: path.join(output, 'receipts'),
   }, value => { backendLog += value; });
   await ready(api + '/api/v1/session', backend, 401);
   const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
@@ -113,16 +114,27 @@ before(async () => {
   facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
   facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);
   const degree = await spring('/api/v1/degrees', { name: 'Ledger test degree', facultyId: facultyA.id }, admin, 201);
-  const batchId = randomUUID();
+  batchId = randomUUID();
   sql(`INSERT INTO batches (id, name, year, degree_id) VALUES ('${batchId}', 'Ledger test batch', '2026', '${degree.id}')`);
   for (const role of Object.keys(roles).slice(1)) {
     const actor = await account(role, facultyA.id);
     if (role !== 'FACULTY_ADMIN') sql(`UPDATE users SET batch_id='${batchId}' WHERE email=${quote(actor.email)}`);
   }
-  await spring('/api/v1/ledger', {
+  const entry = {
     scope: 'BATCH', facultyId: facultyA.id, batchId, type: 'INCOME', amount: '25.00',
     category: 'Fees', description: 'Workspace Ledger fixture', transactionDate: '2026-01-01',
-  }, actors.get('FACULTY_ADMIN'), 201);
+  };
+  const facultyAdmin = actors.get('FACULTY_ADMIN');
+  receiptlessEntry = await spring('/api/v1/ledger', entry, facultyAdmin, 201);
+  const form = new FormData();
+  form.append('entry', new Blob([JSON.stringify({ ...entry, description: 'Receipt fixture' })],
+    { type: 'application/json' }), 'entry.json');
+  form.append('receipt', new Blob([receiptBytes], { type: 'application/pdf' }), 'private.pdf');
+  const upload = await fetch(api + '/api/v1/ledger', {
+    method: 'POST', headers: { Authorization: `Bearer ${facultyAdmin.token}` }, body: form,
+  });
+  assert.equal(upload.status, 201);
+  entryWithReceipt = await upload.json();
   for (let i = 0; i < 7; i++) await spring('/api/v1/notices', { title: `T8A Academic ${i}`, content: `Persisted notice ${i}. ` + (i === 6 ? 'LongContent'.repeat(40) : 'Campus update.'), category: 'ACADEMIC', audience: 'GENERAL', facultyId: null }, admin, 201);
   await spring('/api/v1/notices', { title: 'Other faculty only', content: 'Must be scoped by Spring.', category: 'ACADEMIC', audience: 'FACULTY', facultyId: facultyB.id }, admin, 201);
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
@@ -151,11 +163,46 @@ test('Ledger navigation and populated Student controls use authenticated session
     await link.click();
     await page.waitForURL('**/dashboard/ledger');
     assert.equal(await link.getAttribute('aria-current'), 'page');
+    assert.equal(await page.getByRole('main').count(), 1);
+    assert.equal(await page.locator('header').count(), 1);
+    if (role === 'FACULTY_ADMIN') {
+      await page.getByRole('combobox', { name: 'Select authorized ledger' }).selectOption(batchId);
+    }
     if (role === 'STUDENT') {
-      await visible(page.getByRole('cell', { name: 'Batch transaction', exact: true }));
+      await visible(page.getByText('View financial records for your assigned batch. Receipt viewing is unavailable.', { exact: true }));
+      const redactedRows = page.getByRole('cell', { name: 'Batch transaction', exact: true });
+      await visible(redactedRows.first());
+      assert.equal(await redactedRows.count(), 2);
       assert.equal(await page.getByRole('button', { name: /^Reverse\b/ }).count(), 0);
       assert.equal(await page.getByRole('button', { name: 'Add entry', exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: /^Preview receipt/ }).count(), 0);
+    } else {
+      await visible(page.getByRole('button', { name: 'Add entry', exact: true }));
+      await visible(page.getByRole('button', { name: 'Reverse Receipt fixture', exact: true }));
+      await visible(page.getByRole('button', { name: 'Preview receipt for Receipt fixture', exact: true }));
     }
+  }
+});
+
+test('Ledger receipt proxy returns sanitized 404, refuses unauthorized access and streams valid binary', async t => {
+  const receiptUrl = id => `${origin}/api/ledger/${id}/receipt?scope=BATCH&facultyId=${facultyA.id}&batchId=${batchId}`;
+  const admin = await open(t, 'FACULTY_ADMIN', undefined, null);
+  const student = await open(t, 'STUDENT', undefined, null);
+
+  const missing = await admin.context.request.get(receiptUrl(receiptlessEntry.id));
+  assert.equal(missing.status(), 404);
+  assert.equal((await missing.json()).message, 'Ledger resource not found');
+
+  const denied = await student.context.request.get(receiptUrl(entryWithReceipt.id));
+  assert.equal(denied.status(), 403);
+
+  for (const role of ['FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP']) {
+    const { context } = role === 'FACULTY_ADMIN' ? admin : await open(t, role, undefined, null);
+    const receipt = await context.request.get(receiptUrl(entryWithReceipt.id));
+    assert.equal(receipt.status(), 200, role);
+    assert.equal(receipt.headers()['content-type'], 'application/octet-stream');
+    assert.equal(receipt.headers()['content-disposition'], 'attachment; filename="receipt"');
+    assert.deepEqual(await receipt.body(), receiptBytes);
   }
 });
 

@@ -6,18 +6,24 @@ import com.campuscore.backend.dto.LedgerReversalRequestDto;
 import com.campuscore.backend.enums.LedgerScope;
 import com.campuscore.backend.enums.LedgerTransactionType;
 import com.campuscore.backend.exception.DuplicateResourceException;
+import com.campuscore.backend.repository.UserRepository;
+import com.campuscore.backend.security.JwtService;
 import com.campuscore.backend.service.LedgerService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
@@ -30,9 +36,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Opt-in: a dedicated loopback *_test database only; a new isolated schema is retained. */
 @EnabledIfEnvironmentVariable(named = "LEDGER_POSTGRES_TESTS", matches = "true")
+@AutoConfigureMockMvc
 @SpringBootTest(classes = BackendApplication.class, properties = {
         "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.clean-disabled=true",
         "spring.flyway.validate-on-migrate=true", "spring.flyway.baseline-on-migrate=false",
@@ -68,6 +77,11 @@ class LedgerPostgresIntegrationTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired LedgerService ledger;
+    @Autowired TransactionTemplate transactions;
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JwtService jwt;
+    @Autowired UserRepository users;
     @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager entityManager;
     UUID faculty, otherFaculty, degree, batch, otherBatch, admin, rep, student;
     String adminEmail, repEmail, studentEmail;
@@ -96,9 +110,17 @@ class LedgerPostgresIntegrationTest {
     @Test @Transactional
     void flywayAndHibernateValidatePersistenceBalancesAndIsolation() {
         assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE version = '7' AND success", Integer.class));
+        var empty = ledger.getSummary(LedgerScope.FACULTY, faculty, null, adminEmail);
+        assertEquals(0, new BigDecimal(empty.totalIncome()).signum());
+        assertEquals(0, new BigDecimal(empty.totalExpenses()).signum());
+        assertEquals(0, new BigDecimal(empty.netBalance()).signum());
+        ledger.createEntry(new LedgerEntryRequestDto(LedgerScope.FACULTY, faculty, null,
+                LedgerTransactionType.EXPENSE, new BigDecimal("1.23"), "Fees", "Faculty expense",
+                LocalDate.of(2026, 11, 24)), adminEmail);
         var first = ledger.createEntry(request(batch, LedgerTransactionType.INCOME, "20.10"), adminEmail);
         ledger.createEntry(request(batch, LedgerTransactionType.EXPENSE, "3.07"), repEmail);
         ledger.createEntry(request(otherBatch, LedgerTransactionType.INCOME, "99.00"), adminEmail);
+        assertEquals("-1.23", ledger.getSummary(LedgerScope.FACULTY, faculty, null, adminEmail).netBalance());
         var summary = ledger.getSummary(LedgerScope.BATCH, faculty, batch, repEmail);
         assertEquals(0, new BigDecimal("17.03").compareTo(new BigDecimal(summary.netBalance())));
         assertEquals(0, new BigDecimal("20.10").compareTo(jdbc.queryForObject("SELECT amount FROM ledger_entries WHERE id = ?", BigDecimal.class, first.id())));
@@ -149,6 +171,53 @@ class LedgerPostgresIntegrationTest {
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("INSERT INTO ledger_entries(id,scope,faculty_id,batch_id,type,amount,category,description,transaction_date,created_by,created_at,reverses_entry_id) VALUES (?,?,?,?,?,?,?,?,?,?,now(),?)",
                 id, "BATCH", faculty, batch, "INCOME", new BigDecimal("1.00"), "Fees", "Test", LocalDate.now(), admin, id));
     }
+    @Test
+    void concurrentBalancedCommitsKeepEveryAuthenticatedSummaryAtZero() throws Exception {
+        int pairCount = 120;
+        int readerCount = 4;
+        int readsPerReader = 60;
+        String bearer = "Bearer " + jwt.generateToken(users.findByEmailIgnoreCase(repEmail).orElseThrow());
+        CountDownLatch start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(readerCount + 1)) {
+            var writer = pool.submit(() -> {
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                for (int i = 0; i < pairCount; i++) {
+                    transactions.executeWithoutResult(transaction -> {
+                        ledger.createEntry(request(batch, LedgerTransactionType.INCOME, "0.11"), adminEmail);
+                        ledger.createEntry(request(batch, LedgerTransactionType.EXPENSE, "0.11"), adminEmail);
+                    });
+                }
+                return null;
+            });
+            var readers = java.util.stream.IntStream.range(0, readerCount).mapToObj(i -> pool.submit(() -> {
+                assertTrue(start.await(10, TimeUnit.SECONDS));
+                int inconsistentBalances = 0;
+                for (int read = 0; read < readsPerReader; read++) {
+                    var response = mvc.perform(get("/api/v1/ledger/summary")
+                                    .header("Authorization", bearer).param("scope", "BATCH")
+                                    .param("facultyId", faculty.toString()).param("batchId", batch.toString()))
+                            .andExpect(status().isOk()).andReturn().getResponse();
+                    var summary = json.readTree(response.getContentAsByteArray());
+                    var income = new BigDecimal(summary.get("totalIncome").asText());
+                    var expenses = new BigDecimal(summary.get("totalExpenses").asText());
+                    var balance = new BigDecimal(summary.get("netBalance").asText());
+                    if (income.compareTo(expenses) != 0 || balance.signum() != 0) inconsistentBalances++;
+                }
+                return inconsistentBalances;
+            })).toList();
+
+            start.countDown();
+            int inconsistentBalances = 0;
+            for (var reader : readers) inconsistentBalances += reader.get(45, TimeUnit.SECONDS);
+            writer.get(45, TimeUnit.SECONDS);
+            assertEquals(0, inconsistentBalances, "Incorrect balances across 240 authenticated reads");
+        }
+        var finalSummary = ledger.getSummary(LedgerScope.BATCH, faculty, batch, repEmail);
+        assertEquals("13.20", finalSummary.totalIncome());
+        assertEquals("13.20", finalSummary.totalExpenses());
+        assertEquals("0.00", finalSummary.netBalance());
+    }
+
     @Test
     void concurrentReversalAllowsOnlyOneCommit() throws Exception {
         UUID entryId = ledger.createEntry(request(batch, LedgerTransactionType.INCOME, "10.00"), adminEmail).id();

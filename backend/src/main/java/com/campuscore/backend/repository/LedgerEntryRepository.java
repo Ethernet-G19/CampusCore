@@ -1,6 +1,7 @@
 package com.campuscore.backend.repository;
 
 import com.campuscore.backend.entity.LedgerEntry;
+import com.campuscore.backend.enums.LedgerScope;
 import com.campuscore.backend.enums.LedgerTransactionType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
@@ -11,7 +12,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.List;
@@ -60,20 +60,17 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, UUID> 
             Pageable pageable);
 
     @Query("""
-            SELECT COALESCE(SUM(e.amount), 0) FROM LedgerEntry e
-            WHERE e.scope = com.campuscore.backend.enums.LedgerScope.FACULTY
-              AND e.faculty.id = :facultyId AND e.batch IS NULL AND e.type = :type
+            SELECT new com.campuscore.backend.repository.LedgerTotals(
+                COALESCE(SUM(CASE WHEN e.type = com.campuscore.backend.enums.LedgerTransactionType.INCOME
+                    THEN e.amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN e.type = com.campuscore.backend.enums.LedgerTransactionType.EXPENSE
+                    THEN e.amount ELSE 0 END), 0))
+            FROM LedgerEntry e
+            WHERE e.scope = :scope AND e.faculty.id = :facultyId
+              AND ((:batchId IS NULL AND e.batch IS NULL) OR e.batch.id = :batchId)
             """)
-    BigDecimal sumFacultyEntriesByType(@Param("facultyId") UUID facultyId,
-            @Param("type") LedgerTransactionType type);
-
-    @Query("""
-            SELECT COALESCE(SUM(e.amount), 0) FROM LedgerEntry e
-            WHERE e.scope = com.campuscore.backend.enums.LedgerScope.BATCH
-              AND e.faculty.id = :facultyId AND e.batch.id = :batchId AND e.type = :type
-            """)
-    BigDecimal sumBatchEntriesByType(@Param("facultyId") UUID facultyId, @Param("batchId") UUID batchId,
-            @Param("type") LedgerTransactionType type);
+    LedgerTotals summarize(@Param("scope") LedgerScope scope, @Param("facultyId") UUID facultyId,
+            @Param("batchId") UUID batchId);
 
     Optional<LedgerEntry> findReceiptByIdAndScopeAndFaculty_IdAndBatchIsNull(
             UUID id, com.campuscore.backend.enums.LedgerScope scope, UUID facultyId);

@@ -116,7 +116,7 @@ export async function ledgerProxy(req: NextRequest, kind: Kind, id?: string) {
   const url = new URL(`${BACKEND_URL.replace(/\/$/, '')}/api/v1/ledger${suffix}`); url.search = query.toString();
   try {
     const upstream = await fetch(url, { method: write ? 'POST' : 'GET', cache:'no-store', redirect:'manual', signal:AbortSignal.timeout(30000),
-      headers: { Authorization:`Bearer ${token}`, Accept: kind === 'receipt' ? 'application/octet-stream' : 'application/json', ...(json ? {'Content-Type':'application/json'} : {}) }, ...(body !== undefined ? { body } : {}) });
+      headers: { Authorization:`Bearer ${token}`, Accept: kind === 'receipt' ? 'application/octet-stream, application/json' : 'application/json', ...(json ? {'Content-Type':'application/json'} : {}) }, ...(body !== undefined ? { body } : {}) });
     if (!upstream.ok) { const data: unknown = await upstream.json().catch(() => null); return errorFromBackend(upstream.status, data); }
     if (upstream.status !== (write ? 201 : 200)) return fail(502);
     if (kind === 'receipt') {

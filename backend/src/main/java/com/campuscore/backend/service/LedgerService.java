@@ -212,16 +212,9 @@ public class LedgerService {
     // Faculty scope includes only faculty entries; batch entries have separate summaries.
     public LedgerSummaryResponseDto getSummary(LedgerScope scope, UUID facultyId, UUID batchId, String actorEmail) {
         authorizeScope(scope, facultyId, batchId, actorEmail);
-        BigDecimal income = total(scope, facultyId, batchId, LedgerTransactionType.INCOME);
-        BigDecimal expenses = total(scope, facultyId, batchId, LedgerTransactionType.EXPENSE);
-        return new LedgerSummaryResponseDto(income.toPlainString(), expenses.toPlainString(), income.subtract(expenses).toPlainString());
-    }
-
-    private BigDecimal total(LedgerScope scope, UUID facultyId, UUID batchId, LedgerTransactionType type) {
-        BigDecimal result = scope == LedgerScope.FACULTY
-                ? ledgerEntryRepository.sumFacultyEntriesByType(facultyId, type)
-                : ledgerEntryRepository.sumBatchEntriesByType(facultyId, batchId, type);
-        return result == null ? BigDecimal.ZERO : result;
+        var totals = ledgerEntryRepository.summarize(scope, facultyId, batchId);
+        return new LedgerSummaryResponseDto(totals.income().toPlainString(), totals.expenses().toPlainString(),
+                totals.income().subtract(totals.expenses()).toPlainString());
     }
 
     private User authorizeScope(LedgerScope scope, UUID facultyId, UUID batchId, String actorEmail) {

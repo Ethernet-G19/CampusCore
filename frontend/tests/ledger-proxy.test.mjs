@@ -67,6 +67,20 @@ test('receipt remains binary and rejects invalid id', async () => {
  assert.deepEqual([...new Uint8Array(await result.arrayBuffer())],[0,255,42]); assert.equal(result.headers.get('content-disposition'),'attachment; filename="receipt"'); assert.equal(result.headers.get('set-cookie'),null);
  assert.equal((await route.GET(req(`/api/ledger/bad/receipt?${query}`,jwt),{params:{entryId:'bad'}})).status,400);
 });
+test('receipt accepts JSON errors and preserves a sanitized missing receipt 404', async () => {
+  const jwt = await token();
+  globalThis.fetch = async (_url, init) => {
+    const accepted = init.headers.Accept.split(',').map(type => type.trim());
+    if (!accepted.includes('application/json')) return new Response(null, { status: 500 });
+    assert.ok(accepted.includes('application/octet-stream'));
+    return Response.json({ message: 'private storage path' }, { status: 404 });
+  };
+  const response = await loader()('src/app/api/ledger/[entryId]/receipt/route.ts')
+    .GET(req(`/api/ledger/${id}/receipt?${query}`, jwt), { params: { entryId: id } });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).message, 'Ledger resource not found');
+});
+
 test('backend validation is allowlisted and internal errors are hidden', async () => {
  const jwt = await token(); globalThis.fetch = async () => Response.json({message:'private stacktrace',details:['amount: Amount must be positive','password: secret']},{status:400});
  const result = await loader()('src/app/api/ledger/route.ts').POST(req('/api/ledger',jwt,{method:'POST',headers:{origin:'https://campus.test','content-type':'application/json'},body:JSON.stringify(input)}));

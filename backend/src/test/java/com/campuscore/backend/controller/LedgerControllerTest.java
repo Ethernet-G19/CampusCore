@@ -12,6 +12,7 @@ import com.campuscore.backend.exception.GlobalExceptionHandler;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.FacultyRepository;
 import com.campuscore.backend.repository.LedgerEntryRepository;
+import com.campuscore.backend.repository.LedgerTotals;
 import com.campuscore.backend.repository.UserRepository;
 import com.campuscore.backend.service.LedgerService;
 import com.campuscore.backend.service.LocalStorageService;
@@ -121,8 +122,8 @@ class LedgerControllerTest {
         when(entries.findBatchEntries(eq(faculty.getId()), eq(batch.getId()), eq(LedgerTransactionType.INCOME),
                 eq("Fees"), eq(LocalDate.of(2026, 1, 1)), eq(LocalDate.of(2026, 12, 31)), any()))
                 .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.INCOME)).thenReturn(new BigDecimal("12.50"));
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.EXPENSE)).thenReturn(new BigDecimal("2.00"));
+        when(entries.summarize(LedgerScope.BATCH, faculty.getId(), batch.getId()))
+                .thenReturn(new LedgerTotals(new BigDecimal("12.50"), new BigDecimal("2.00")));
         mvc.perform(get("/api/v1/ledger").principal(() -> email).param("scope", "BATCH")
                 .param("facultyId", faculty.getId().toString()).param("batchId", batch.getId().toString())
                 .param("type", "INCOME").param("category", "Fees").param("startDate", "2026-01-01")
@@ -187,10 +188,8 @@ class LedgerControllerTest {
     @Test
     void studentCanReadAssignedBatchSummaryButCannotReadOtherScopesOrWrite() throws Exception {
         actor(Role.STUDENT);
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.INCOME))
-                .thenReturn(new BigDecimal("50.00"));
-        when(entries.sumBatchEntriesByType(faculty.getId(), batch.getId(), LedgerTransactionType.EXPENSE))
-                .thenReturn(new BigDecimal("12.50"));
+        when(entries.summarize(LedgerScope.BATCH, faculty.getId(), batch.getId()))
+                .thenReturn(new LedgerTotals(new BigDecimal("50.00"), new BigDecimal("12.50")));
 
         mvc.perform(get("/api/v1/ledger/summary").principal(() -> email).param("scope", "BATCH")
                         .param("facultyId", faculty.getId().toString()).param("batchId", batch.getId().toString()))
