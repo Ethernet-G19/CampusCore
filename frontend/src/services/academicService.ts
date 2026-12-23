@@ -19,6 +19,7 @@ import {
   initialInvitations,
   initialNotices,
 } from "./mockAcademicData";
+import { updateBatchNumberPayload } from "./batchPayload";
 
 export const isMockMode = process.env.NEXT_PUBLIC_ACADEMIC_MOCK_MODE === "true";
 
@@ -338,6 +339,7 @@ export async function createBatch(dto: BatchRequestDto): Promise<BatchResponseDt
   const payload: BatchRequestDto = {
     name: dto.name.trim(),
     year: dto.year.trim(),
+    batchNumber: dto.batchNumber?.trim().toUpperCase() || undefined,
     degreeId: dto.degreeId,
   };
 
@@ -356,6 +358,7 @@ export async function createBatch(dto: BatchRequestDto): Promise<BatchResponseDt
       id: crypto.randomUUID(),
       name: payload.name,
       year: payload.year,
+      batchNumber: payload.batchNumber ?? null,
       degreeId: payload.degreeId,
       degreeName: degree.name,
     };
@@ -386,6 +389,7 @@ export async function updateBatch(
   const payload: BatchRequestDto = {
     name: dto.name.trim(),
     year: dto.year.trim(),
+    batchNumber: updateBatchNumberPayload(dto.batchNumber),
     degreeId: dto.degreeId,
   };
 
@@ -403,6 +407,9 @@ export async function updateBatch(
 
     batch.name = payload.name;
     batch.year = payload.year;
+    if (payload.batchNumber !== undefined) {
+      batch.batchNumber = payload.batchNumber;
+    }
     batch.degreeId = payload.degreeId;
     batch.degreeName = degree.name;
     batch.facultyName = degree.facultyName;
@@ -412,6 +419,7 @@ export async function updateBatch(
       id,
       name: payload.name,
       year: payload.year,
+      batchNumber: batch.batchNumber ?? null,
       degreeId: payload.degreeId,
       degreeName: degree.name,
     };

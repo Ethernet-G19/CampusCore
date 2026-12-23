@@ -2,21 +2,27 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { getNoticeContext, getNotices } from '@/services/noticeService';
+import { deleteNotice, getNoticeContext, getNotices } from '@/services/noticeService';
 import { ApiError } from '@/services/api';
-import type { NoticeCategory, NoticeResponseDto } from '@/types/notice';
+import type { NoticeResponseDto } from '@/types/notice';
 import type { NoticeContext } from '@/types/notice-context';
+import { tabForAudience, type NoticeTab } from '@/lib/notice-tabs';
 import NoticeCard from './NoticeCard';
 import NoticeComposer, { canPublish } from './NoticeComposer';
 
-const categories: { value: NoticeCategory; label: string }[] = [
-  { value: 'ACADEMIC', label: 'Academics' }, { value: 'CAMPUS_LIFE', label: 'Campus Life' },
+const tabs: { value: NoticeTab; label: string }[] = [
+  { value: 'ACADEMICS', label: 'Academics' }, { value: 'CAMPUS_LIFE', label: 'Campus Life' },
 ];
 const roleNames = { SYSTEM_ADMIN: 'System Admin', FACULTY_ADMIN: 'Faculty Admin', MAIN_REP: 'Main Rep', SUB_REP: 'Sub Rep', STUDENT: 'Student' };
 const message = (cause: unknown) => cause instanceof ApiError ? cause.message : 'Unable to load the Noticeboard. Please retry.';
 
+// Reps may remove BATCH and DEGREE_BATCH notices they can see; the server makes the final decision.
+const canDeleteNotice = (context: NoticeContext | null, notice: NoticeResponseDto) =>
+  !!context && (context.role === 'MAIN_REP' || context.role === 'SUB_REP')
+  && (notice.audience === 'BATCH' || notice.audience === 'DEGREE_BATCH');
+
 export default function NoticeBoardFeed() {
-  const [category, setCategory] = useState<NoticeCategory>('ACADEMIC');
+  const [tab, setTab] = useState<NoticeTab>('ACADEMICS');
   const [notices, setNotices] = useState<NoticeResponseDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -39,25 +45,29 @@ export default function NoticeBoardFeed() {
   useEffect(() => {
     let active = true;
     setLoading(true); setError(''); setNotices([]);
-    getNotices(category).then((value) => {
+    getNotices().then((value) => {
       if (active) setNotices([...value].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
     }).catch((cause) => { if (active) setError(message(cause)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [category, reload]);
+  }, [reload]);
 
-  function selectCategory(value: NoticeCategory) {
-    if (value === category) return;
-    setLoading(true); setNotices([]); setError(''); setCategory(value);
+  async function removeNotice(notice: NoticeResponseDto) {
+    await deleteNotice(notice.id);
+    setNotices((current) => current.filter((item) => item.id !== notice.id));
+    setSuccess('Notice deleted.');
   }
 
   function published(notice: NoticeResponseDto) {
     setComposing(false);
     setSuccess('Notice published successfully.');
     setLoading(true); setNotices([]); setError('');
-    setCategory(notice.category); setReload((value) => value + 1);
+    setTab(tabForAudience(notice.audience)); setReload((value) => value + 1);
     requestAnimationFrame(() => publishButton.current?.focus());
   }
+
+  // One feed, split by audience: Academics = BATCH and DEGREE_BATCH, Campus Life = GENERAL and FACULTY.
+  const visible = notices.filter((notice) => tabForAudience(notice.audience) === tab);
 
   return (
     <div className="mx-auto min-w-0 max-w-[1500px] text-[#172D49]">
@@ -69,17 +79,17 @@ export default function NoticeBoardFeed() {
           <div className="mt-8 grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
             <div className="min-w-0 space-y-5">
               {success && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{success}</p>}
-              {composing && context && <NoticeComposer key={context.role + context.facultyId} context={context} initialCategory={category} onPublished={published} onClose={() => { setComposing(false); publishButton.current?.focus(); }} />}
-              <div role="group" aria-label="Notice category" className="flex gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
-                {categories.map((item) => <button key={item.value} type="button" aria-pressed={category === item.value} onClick={() => selectCategory(item.value)}
-                  className={`min-h-11 flex-1 rounded-xl px-3 py-3 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${category === item.value ? 'bg-[#007E9B] text-white shadow-sm' : 'text-[#3E6289] hover:bg-slate-50'}`}>{item.label}</button>)}
+              {composing && context && <NoticeComposer key={context.role + context.facultyId} context={context} onPublished={published} onClose={() => { setComposing(false); publishButton.current?.focus(); }} />}
+              <div role="group" aria-label="Notice tab" className="flex gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
+                {tabs.map((item) => <button key={item.value} type="button" aria-pressed={tab === item.value} onClick={() => setTab(item.value)}
+                  className={`min-h-11 flex-1 rounded-xl px-3 py-3 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${tab === item.value ? 'bg-[#007E9B] text-white shadow-sm' : 'text-[#3E6289] hover:bg-slate-50'}`}>{item.label}</button>)}
               </div>
-              <section id="notice-feed" tabIndex={-1} aria-label={`${category === 'ACADEMIC' ? 'Academics' : 'Campus Life'} notices`} aria-busy={loading} className="min-w-0 space-y-4">
+              <section id="notice-feed" tabIndex={-1} aria-label={`${tab === 'ACADEMICS' ? 'Academics' : 'Campus Life'} notices`} aria-busy={loading} className="min-w-0 space-y-4">
                 <div className="flex items-center justify-between px-1 text-xs text-slate-500"><h2 className="font-semibold uppercase tracking-wider">Latest notices</h2><span>Newest first</span></div>
                 {loading ? <div role="status" className="rounded-[20px] border border-slate-200 bg-white p-8 text-center text-sm text-slate-500"><span className="mb-4 block h-1 w-full rounded-full bg-indigo-100 motion-safe:animate-pulse" />Loading notices…</div>
                   : error ? <div role="alert" className="rounded-[20px] border border-red-200 bg-white p-7"><h3 className="font-semibold">We couldn’t load the notices</h3><p className="mt-2 text-sm text-slate-600">{error}</p><button type="button" onClick={() => setReload((value) => value + 1)} className="mt-4 min-h-11 rounded-xl bg-[#172D49] px-5 py-2 text-sm font-semibold text-white focus-visible:outline-indigo-600">Retry notices</button><Link href="/auth/login" className="ml-4 text-sm text-cyan-800 underline">Sign in</Link></div>
-                  : notices.length === 0 ? <div role="status" className="rounded-[20px] border border-dashed border-slate-300 bg-white px-6 py-14 text-center"><h3 className="text-lg font-semibold">No notices yet</h3><p className="mt-2 text-sm leading-6 text-slate-500">New {category === 'ACADEMIC' ? 'academic announcements' : 'campus updates'} will appear here when published.</p></div>
-                  : notices.map((notice) => <NoticeCard key={notice.id} notice={notice} />)}
+                  : visible.length === 0 ? <div role="status" className="rounded-[20px] border border-dashed border-slate-300 bg-white px-6 py-14 text-center"><h3 className="text-lg font-semibold">No notices yet</h3><p className="mt-2 text-sm leading-6 text-slate-500">New {tab === 'ACADEMICS' ? 'academic announcements' : 'campus updates'} will appear here when published.</p></div>
+                  : visible.map((notice) => <NoticeCard key={notice.id} notice={notice} canDelete={canDeleteNotice(context, notice)} onDelete={removeNotice} />)}
               </section>
             </div>
             <aside aria-label="Noticeboard access" className="order-first min-w-0 space-y-4 xl:order-none xl:sticky xl:top-6">

@@ -1,38 +1,14 @@
 import type { NoticeCategory, NoticeRequestDto, NoticeResponseDto } from '@/types/notice';
 import { isNoticeCategory, parseNoticeList, parseNoticeRequest, parseNoticeResponse } from '@/lib/notice-contract';
 import { ApiError } from './api';
-import type { NoticeContext } from '@/types/notice-context';
-import { parseNoticeContext } from '@/lib/notice-context';
+import type { NoticeContext, NoticeDegree } from '@/types/notice-context';
+import { parseNoticeContext, parseNoticeDegrees } from '@/lib/notice-context';
+import { requestWithRefresh } from './refresh-client';
 
-// The browser never reads a credential. The existing refresh endpoint rotates HttpOnly cookies.
-let refreshInFlight: Promise<void> | null = null;
 
-async function send(url: string, options: RequestInit): Promise<Response> {
-  try {
-    return await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' });
-  } catch {
-    throw new ApiError(0, 'Connection Failed', 'Unable to reach the Noticeboard service');
-  }
-}
-
-async function refreshOnce(): Promise<void> {
-  if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      const response = await send('/api/auth/refresh', { method: 'POST' });
-      if (!response.ok) throw new ApiError(response.status, 'Session Error',
-        response.status === 401 ? 'Please sign in again' : 'Session renewal unavailable; please try again');
-    })().finally(() => { refreshInFlight = null; });
-  }
-  return refreshInFlight;
-}
 
 async function noticeRequest(url: string, options: RequestInit): Promise<unknown> {
-  let response = await send(url, options);
-  if (response.status === 401) {
-    await refreshOnce();
-    // Retry once only. A 403 is never refreshed or retried, and Spring remains the permission authority.
-    response = await send(url, options);
-  }
+  const response = await requestWithRefresh(url, options);
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const error = data && typeof data === 'object' ? data as Record<string, unknown> : {};
@@ -66,4 +42,16 @@ export async function getNoticeContext(): Promise<NoticeContext> {
   const context = parseNoticeContext(await noticeRequest('/api/notices/context', { method: 'GET' }));
   if (!context) throw new ApiError(502, 'Bad Gateway', 'Invalid Noticeboard permissions response');
   return context;
+}
+
+export async function deleteNotice(noticeId: string): Promise<void> {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(noticeId)) throw new ApiError(400, 'Bad Request', 'Invalid notice');
+  await noticeRequest(`/api/notices/${noticeId}`, { method: 'DELETE' });
+}
+
+export async function getNoticeDegrees(): Promise<NoticeDegree[]> {
+  const degrees = parseNoticeDegrees(await noticeRequest('/api/notices/degrees', { method: 'GET' }));
+  if (!degrees) throw new ApiError(502, 'Bad Gateway', 'Invalid degree options response');
+  return degrees;
 }

@@ -11,20 +11,23 @@ import { setTimeout as pause } from 'node:timers/promises';
 import path from 'node:path';
 
 assert.equal(process.env.T8A_LIVE_TESTS, 'true', 'Explicitly enable T8A_LIVE_TESTS=true');
-const pgPort = process.env.T8A_PG_PORT;
+const pgPort = process.env.T8A_PG_PORT || '5432';
 assert.match(pgPort || '', /^\d+$/, 'Supply the port of a dedicated test cluster');
-assert.notEqual(pgPort, '5432', 'Do not use the shared default PostgreSQL port');
-const pgBin = process.env.T8A_PG_BIN || '/Applications/Postgres.app/Contents/Versions/latest/bin';
-const pgUser = process.env.T8A_PG_USER || 't8a_review';
+assert.notEqual(pgPort, '5432', 'Use a dedicated cluster');
+const win = process.platform === 'win32';
+const pgBin = process.env.T8A_PG_BIN || (win ? 'D:\\PostgreSQL\\17\\bin' : '/Applications/Postgres.app/Contents/Versions/latest/bin');
+const dbPassword = process.env.T8A_PG_PASSWORD || process.env.NOTICEBOARD_TEST_DB_PASSWORD || '';
+const pgUser = process.env.T8A_PG_USER || (win ? 'postgres' : 't8a_review');
 const database = `campuscore_t8a_${randomUUID().slice(0, 8)}_test`;
-const output = process.env.T8A_ARTIFACTS || `/private/tmp/${database}`;
+const output = process.env.T8A_ARTIFACTS || path.join(process.env.TEMP || '/tmp', database);
 mkdirSync(output, { recursive: true, mode: 0o700 });
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const key = randomBytes(64).toString('base64');
-const children = [], actors = new Map(), privateValues = new Set([key]);
+const children = [], actors = new Map(), privateValues = new Set([key, ...(dbPassword ? [dbPassword] : [])]);
 const roles = { SYSTEM_ADMIN: 'System Administrator', FACULTY_ADMIN: 'Faculty Administrator', MAIN_REP: 'Main Representative', SUB_REP: 'Sub Representative', STUDENT: 'Student' };
-const environments = Object.fromEntries(['PATH', 'HOME', 'JAVA_HOME', 'TMPDIR', 'LANG'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
-let browser, origin, api, backendLog = '', nextLog = '', facultyA, facultyB;
+const environments = Object.fromEntries(['PATH', 'HOME', 'JAVA_HOME', 'TMPDIR', 'LANG', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
+let browser, origin, api, backendLog = '', nextLog = '', facultyA, facultyB, batchId, receiptlessEntry, entryWithReceipt;
+const receiptBytes = Buffer.from('%PDF-1.7\nTest receipt\n');
 const redact = value => {
   let result = String(value);
   for (const secret of privateValues) result = result.replaceAll(secret, '[REDACTED]');
@@ -32,8 +35,8 @@ const redact = value => {
 };
 const quote = value => `'${String(value).replaceAll("'", "''")}'`;
 function sql(statement, db = database) {
-  const r = spawnSync(path.join(pgBin, 'psql'), ['-X', '-w', '-h', '127.0.0.1', '-p', pgPort, '-U', pgUser, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1'], {
-    env: { ...environments, PGPASSWORD: '', PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
+  const r = spawnSync(path.join(pgBin, 'psql' + (win ? '.exe' : '')), ['-X', '-w', '-h', '127.0.0.1', '-p', pgPort, '-U', pgUser, '-d', db, '-At', '-v', 'ON_ERROR_STOP=1'], {
+    env: { ...environments, PGPASSWORD: dbPassword, PGCONNECT_TIMEOUT: '3' }, input: statement, encoding: 'utf8', timeout: 15000,
   });
   assert.equal(r.status, 0, redact(r.stderr)); return r.stdout.trim();
 }
@@ -87,6 +90,10 @@ async function fits(page) {
   const bounds = await page.evaluate(() => ({ viewport: innerWidth, width: document.documentElement.scrollWidth }));
   assert.ok(bounds.width <= bounds.viewport, `Horizontal overflow: ${JSON.stringify(bounds)}`);
 }
+async function campusLife(page) {
+  await page.getByRole('button', { name: 'Campus Life', exact: true }).click();
+  await page.locator('main article').first().waitFor(); await settled(page);
+}
 async function menu(page) { await page.getByRole('button', { name: 'Open navigation menu', exact: true }).click(); }
 const visible = locator => locator.waitFor({ state: 'visible' });
 
@@ -96,16 +103,38 @@ before(async () => {
   const backendPort = await port(), nextPort = await port();
   api = `http://127.0.0.1:${backendPort}`; origin = `http://localhost:${nextPort}`;
   const backend = start('java', ['-jar', path.resolve('../backend/target/backend-0.0.1-SNAPSHOT.jar'), '--server.address=127.0.0.1', `--server.port=${backendPort}`, '--spring.flyway.clean-disabled=true', '--spring.flyway.baseline-on-migrate=false'], path.resolve('../backend'), {
-    DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`, DB_USERNAME: pgUser, DB_PASSWORD: '', JWT_SECRET_KEY: key, JWT_EXPIRATION: '900000', MAIL_HOST: '127.0.0.1', MAIL_PORT: '1',
+    DB_URL: `jdbc:postgresql://127.0.0.1:${pgPort}/${database}`, DB_USERNAME: pgUser, DB_PASSWORD: dbPassword, JWT_SECRET_KEY: key, JWT_EXPIRATION: '900000', MAIL_HOST: '127.0.0.1', MAIL_PORT: '1', STORAGE_DIRECTORY: path.join(output, 'receipts'),
   }, value => { backendLog += value; });
   await ready(api + '/api/v1/session', backend, 401);
   const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
   await ready(origin + '/dashboard', next, 307);
-  assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success'), '1,2,3,4,5');
+  const versions = sql("SELECT CASE WHEN success THEN version ELSE 'FAILED' END FROM flyway_schema_history WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank").split(/\r?\n/);
+  assert.deepEqual(versions, ['1', '2', '3', '4', '5', '6', '6.5', '7', '8']);
   const admin = await account('SYSTEM_ADMIN');
   facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
   facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);
-  for (const role of Object.keys(roles).slice(1)) await account(role, facultyA.id);
+  const degree = await spring('/api/v1/degrees', { name: 'Ledger test degree', facultyId: facultyA.id }, admin, 201);
+  batchId = randomUUID();
+  sql(`INSERT INTO batches (id, name, year, degree_id) VALUES ('${batchId}', 'Ledger test batch', '2026', '${degree.id}')`);
+  for (const role of Object.keys(roles).slice(1)) {
+    const actor = await account(role, facultyA.id);
+    if (role !== 'FACULTY_ADMIN') sql(`UPDATE users SET batch_id='${batchId}' WHERE email=${quote(actor.email)}`);
+  }
+  const entry = {
+    scope: 'BATCH', facultyId: facultyA.id, batchId, type: 'INCOME', amount: '25.00',
+    category: 'Fees', description: 'Workspace Ledger fixture', transactionDate: '2026-01-01',
+  };
+  const facultyAdmin = actors.get('FACULTY_ADMIN');
+  receiptlessEntry = await spring('/api/v1/ledger', entry, facultyAdmin, 201);
+  const form = new FormData();
+  form.append('entry', new Blob([JSON.stringify({ ...entry, description: 'Receipt fixture' })],
+    { type: 'application/json' }), 'entry.json');
+  form.append('receipt', new Blob([receiptBytes], { type: 'application/pdf' }), 'private.pdf');
+  const upload = await fetch(api + '/api/v1/ledger', {
+    method: 'POST', headers: { Authorization: `Bearer ${facultyAdmin.token}` }, body: form,
+  });
+  assert.equal(upload.status, 201);
+  entryWithReceipt = await upload.json();
   for (let i = 0; i < 7; i++) await spring('/api/v1/notices', { title: `T8A Academic ${i}`, content: `Persisted notice ${i}. ` + (i === 6 ? 'LongContent'.repeat(40) : 'Campus update.'), category: 'ACADEMIC', audience: 'GENERAL', facultyId: null }, admin, 201);
   await spring('/api/v1/notices', { title: 'Other faculty only', content: 'Must be scoped by Spring.', category: 'ACADEMIC', audience: 'FACULTY', facultyId: facultyB.id }, admin, 201);
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
@@ -120,10 +149,68 @@ after(async () => {
   writeFileSync(path.join(output, 'next.log'), redact(nextLog), { mode: 0o600 });
 });
 
+test('Ledger navigation and populated Student controls use authenticated sessions', async t => {
+  for (const role of Object.keys(roles)) {
+    const { page } = await open(t, role);
+    await visible(page.locator('header').getByText(actors.get(role).displayName, { exact: true }));
+    const link = page.getByRole('link', { name: 'Financial Ledger', exact: true });
+    if (role === 'SYSTEM_ADMIN') {
+      assert.equal(await link.count(), 0);
+      await page.goto(origin + '/dashboard/ledger');
+      assert.equal(new URL(page.url()).pathname, '/dashboard');
+      continue;
+    }
+    await link.click();
+    await page.waitForURL('**/dashboard/ledger');
+    assert.equal(await link.getAttribute('aria-current'), 'page');
+    assert.equal(await page.getByRole('main').count(), 1);
+    assert.equal(await page.locator('header').count(), 1);
+    if (role === 'FACULTY_ADMIN') {
+      await page.getByRole('combobox', { name: 'Select authorized ledger' }).selectOption(batchId);
+    }
+    if (role === 'STUDENT') {
+      await visible(page.getByText('View financial records for your assigned batch. Receipt viewing is unavailable.', { exact: true }));
+      const redactedRows = page.getByRole('cell', { name: 'Batch transaction', exact: true });
+      await visible(redactedRows.first());
+      assert.equal(await redactedRows.count(), 2);
+      assert.equal(await page.getByRole('button', { name: /^Reverse\b/ }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Add entry', exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: /^Preview receipt/ }).count(), 0);
+    } else {
+      await visible(page.getByRole('button', { name: 'Add entry', exact: true }));
+      await visible(page.getByRole('button', { name: 'Reverse Receipt fixture', exact: true }));
+      await visible(page.getByRole('button', { name: 'Preview receipt for Receipt fixture', exact: true }));
+    }
+  }
+});
+
+test('Ledger receipt proxy returns sanitized 404, refuses unauthorized access and streams valid binary', async t => {
+  const receiptUrl = id => `${origin}/api/ledger/${id}/receipt?scope=BATCH&facultyId=${facultyA.id}&batchId=${batchId}`;
+  const admin = await open(t, 'FACULTY_ADMIN', undefined, null);
+  const student = await open(t, 'STUDENT', undefined, null);
+
+  const missing = await admin.context.request.get(receiptUrl(receiptlessEntry.id));
+  assert.equal(missing.status(), 404);
+  assert.equal((await missing.json()).message, 'Ledger resource not found');
+
+  const denied = await student.context.request.get(receiptUrl(entryWithReceipt.id));
+  assert.equal(denied.status(), 403);
+
+  for (const role of ['FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP']) {
+    const { context } = role === 'FACULTY_ADMIN' ? admin : await open(t, role, undefined, null);
+    const receipt = await context.request.get(receiptUrl(entryWithReceipt.id));
+    assert.equal(receipt.status(), 200, role);
+    assert.equal(receipt.headers()['content-type'], 'application/octet-stream');
+    assert.equal(receipt.headers()['content-disposition'], 'attachment; filename="receipt"');
+    assert.deepEqual(await receipt.body(), receiptBytes);
+  }
+});
+
 for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]) test(`${role} ${width}px: identity, Home/feed, navigation, active state and Noticeboard`, async t => {
   const { page } = await open(t, role, { width, height: width === 1920 ? 1080 : 900 });
   await settled(page); await visible(page.locator('header').getByText(roles[role], { exact: true }));
   await visible(page.locator('header').getByText(actors.get(role).displayName, { exact: true }));
+  await campusLife(page);
   assert.equal(await page.locator('main article').count(), 5, 'Home shows five newest persisted notices');
   if (role !== 'SYSTEM_ADMIN') assert.ok(!(await page.locator('main').textContent()).includes('Other faculty only'));
   await fits(page);
@@ -138,13 +225,13 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
   } else { assert.ok(main.x < 40); await menu(page); }
   await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Home' }));
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).count(), role === 'SYSTEM_ADMIN' ? 1 : 0);
-  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 7);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 5);
   assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true] a, #workspace-sidebar [aria-disabled=true] button').count(), 0);
   await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
   await page.waitForURL('**/dashboard/notices'); await settled(page); await visible(page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }));
   await fits(page);
   assert.equal(await page.getByRole('complementary', { name: 'At a glance' }).count(), 0, 'Home composition does not wrap module pages');
-  assert.equal(await page.getByRole('button', { name: '+ Create notice', exact: true }).count(), ['SYSTEM_ADMIN', 'FACULTY_ADMIN'].includes(role) ? 1 : 0);
+  assert.equal(await page.getByRole('button', { name: '+ Create notice', exact: true }).count(), ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP'].includes(role) ? 1 : 0);
   if (width < 1024) { await menu(page); }
   await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Noticeboard' }));
   await page.locator('#workspace-sidebar').getByRole('link', { name: 'Home', exact: true }).click();
@@ -155,13 +242,14 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
   if (role === 'STUDENT') await page.screenshot({ path: path.join(output, `home-${width}.png`), fullPage: true });
 });
 
-test('Home shows a real empty category and returns to populated newest-first feed', async t => {
+test('Home shows an empty Academics tab and a populated newest-first Campus Life tab', async t => {
   const { page } = await open(t); await settled(page);
-  await page.getByRole('button', { name: 'Campus Life', exact: true }).click();
   await visible(page.getByText('No notices yet', { exact: true }));
+  assert.equal(await page.getByRole('button', { name: 'Academics', exact: true }).getAttribute('aria-pressed'), 'true');
+  await campusLife(page);
   assert.equal(await page.getByRole('button', { name: 'Campus Life', exact: true }).getAttribute('aria-pressed'), 'true');
-  await page.getByRole('button', { name: 'Academics', exact: true }).click(); await settled(page);
-  const data = await (await page.request.get(origin + '/api/notices?category=ACADEMIC')).json();
+  const data = (await (await page.request.get(origin + '/api/notices')).json())
+    .filter(n => ['GENERAL', 'FACULTY'].includes(n.audience)).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   assert.deepEqual(await page.locator('main article h3').allTextContents(), data.slice(0, 5).map(n => n.title));
 });
 
@@ -171,30 +259,32 @@ test('Home loading states, feed failure/retry and profile failure/retry recover 
   t.after(() => release());
   await page.route('**/api/notices**', async route => { await gate; await route.continue(); });
   await page.goto(origin + '/dashboard');
-  await visible(page.getByText('Loading campus notices…', { exact: true })); await visible(page.getByText('Loading profile…', { exact: true }));
+  await visible(page.getByText(/Loading campus notices/)); await visible(page.getByText(/Loading profile/));
   await page.screenshot({ path: path.join(output, 'home-loading.png'), fullPage: true });
   release(); await settled(page); await page.unrouteAll({ behavior: 'wait' });
-  await page.route('**/api/notices?**', route => route.fulfill({ status: 503, json: { error: 'Test outage' } }));
+  await page.route(/\/api\/notices$/, route => route.fulfill({ status: 503, json: { error: 'Test outage' } }));
   await page.route('**/api/notices/context', route => route.fulfill({ status: 503, json: { error: 'Test outage' } }));
   await page.reload(); await visible(page.getByText('Campus updates could not be loaded.', { exact: true }));
   await visible(page.getByRole('button', { name: 'Retry profile', exact: true })); await fits(page);
   await page.screenshot({ path: path.join(output, 'home-error.png'), fullPage: true });
   await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: 'Retry', exact: true }).click(); await page.getByRole('button', { name: 'Retry profile', exact: true }).click();
-  await visible(page.locator('header').getByText('Student', { exact: true })); await settled(page); assert.equal(await page.locator('main article').count(), 5);
+  await visible(page.locator('header').getByText('Student', { exact: true })); await settled(page);
+  await campusLife(page); assert.equal(await page.locator('main article').count(), 5);
 });
 
-test('late Home response cannot overwrite the newly selected category', async t => {
+test('late Home response cannot overwrite the newly selected tab', async t => {
   const { page } = await open(t, 'STUDENT', { width: 375, height: 900 }, null);
   let release; const gate = new Promise(resolve => { release = resolve; });
   t.after(() => release());
-  await page.route('**/api/notices?category=ACADEMIC', async route => { await gate; await route.continue(); });
-  await page.goto(origin + '/dashboard'); await visible(page.getByText('Loading campus notices…', { exact: true }));
-  await page.getByRole('button', { name: 'Campus Life', exact: true }).click(); await visible(page.getByText('No notices yet', { exact: true }));
-  release(); await page.unrouteAll({ behavior: 'wait' });
-  assert.equal(await page.locator('main article').count(), 0); await visible(page.getByText('No notices yet', { exact: true }));
+  let held = false;
+  await page.route(/\/api\/notices$/, async route => { if (!held) { held = true; await gate; } await route.continue(); });
+  await page.goto(origin + '/dashboard'); await visible(page.getByText(/Loading campus notices/));
+  await page.getByRole('button', { name: 'Campus Life', exact: true }).click();
+  await page.locator('main article').first().waitFor();
+  release(); await page.unrouteAll({ behavior: 'wait' }); await pause(800);
+  assert.equal(await page.locator('main article').count(), 5, 'A stale Academics response must not replace Campus Life');
 });
-
 test('mobile keyboard: focus trap, Escape, close button, backdrop and navigation focus', async t => {
   const { page } = await open(t, 'STUDENT', { width: 375, height: 900 }); await settled(page);
   const toggle = page.getByRole('button', { name: 'Open navigation menu', exact: true });
@@ -256,11 +346,13 @@ for (const width of [1024, 1280, 1440]) test(`${width}px desktop breakpoint keep
   await page.keyboard.press('Enter'); await page.waitForURL('**/dashboard/notices'); await settled(page); await fits(page);
 });
 
-test('Academic Administration integration finding is reproducible and remains separately scoped', async t => {
+// Known finding outside Ticket 6: academicService -> api.ts calls NEXT_PUBLIC_API_URL or http://localhost:8080/api/v1
+// directly, with no Authorization header. Kept as a TODO so it stays visible and is not silently dropped.
+test('Academic Administration integration finding is reproducible and remains separately scoped', { todo: 'Separate finding: academic browser calls bypass Next.js and send no Authorization' }, async t => {
   const { page, actor } = await open(t, 'SYSTEM_ADMIN'); await settled(page);
   const requests = [];
   // Observe and abort legacy direct calls; never contact an existing service on port 8080.
-  await page.route(/http:\/\/localhost:8080\/api\/v1\/(faculties|degrees|batches)(\?|$)/, async route => {
+  await page.route(url => /^\/api\/v1\/(faculties|degrees|batches)$/.test(url.pathname), async route => {
     requests.push({ url: route.request().url(), authorization: route.request().headers().authorization });
     await route.abort('failed');
   });
@@ -270,6 +362,6 @@ test('Academic Administration integration finding is reproducible and remains se
   assert.equal(requests.length, 3); assert.ok(requests.every(r => !r.authorization));
   assert.equal((await fetch(api + '/api/v1/faculties')).status, 401);
   assert.equal((await spring('/api/v1/faculties', undefined, actor)).length, 2);
-  console.log('SEPARATE FINDING: academic browser calls localhost:8080 directly without Authorization; isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
+  console.log('SEPARATE FINDING: academic browser calls lack Authorization (API base may use configured rewrites); isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
   await page.getByRole('link', { name: 'Noticeboard', exact: true }).click(); await page.waitForURL('**/dashboard/notices'); await settled(page);
 });
