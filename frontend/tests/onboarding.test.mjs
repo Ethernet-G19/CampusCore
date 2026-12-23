@@ -85,6 +85,19 @@ test('parseBulkEmailText splits CSV/newlines, trims, lowercases, and flags inval
   );
 });
 
+test('pending invitation actions are limited to roles each actor can invite', () => {
+  const { canManagePendingInvitation } = modules()('src/lib/onboarding-contract.ts');
+  assert.equal(canManagePendingInvitation('MAIN_REP', 'STUDENT'), true);
+  assert.equal(canManagePendingInvitation('MAIN_REP', 'SUB_REP'), true);
+  assert.equal(canManagePendingInvitation('MAIN_REP', 'MAIN_REP'), false);
+  assert.equal(canManagePendingInvitation('FACULTY_ADMIN', 'MAIN_REP'), true);
+  assert.equal(canManagePendingInvitation('FACULTY_ADMIN', 'STUDENT'), true);
+  assert.equal(canManagePendingInvitation('FACULTY_ADMIN', 'FACULTY_ADMIN'), false);
+  assert.equal(canManagePendingInvitation('SYSTEM_ADMIN', 'FACULTY_ADMIN'), true);
+  assert.equal(canManagePendingInvitation('STUDENT', 'STUDENT'), false);
+  assert.equal(canManagePendingInvitation('SUB_REP', 'STUDENT'), false);
+});
+
 test('onboarding context scopes faculties/degrees for MAIN_REP and denies management for STUDENT/SUB_REP', async () => {
   const load = modules();
   const route = load('src/app/api/admin/onboarding/context/route.ts');

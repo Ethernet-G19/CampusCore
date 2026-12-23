@@ -45,6 +45,19 @@ export function isRole(value: unknown): value is Role {
   return typeof value === 'string' && ROLES.includes(value as Role);
 }
 
+export function canManagePendingInvitation(actorRole: Role, invitedRole: Role): boolean {
+  switch (actorRole) {
+    case 'SYSTEM_ADMIN':
+      return invitedRole === 'FACULTY_ADMIN' || invitedRole === 'STUDENT';
+    case 'FACULTY_ADMIN':
+      return invitedRole === 'MAIN_REP' || invitedRole === 'STUDENT';
+    case 'MAIN_REP':
+      return invitedRole === 'SUB_REP' || invitedRole === 'STUDENT';
+    default:
+      return false;
+  }
+}
+
 export function isRosterFilterRole(value: unknown): value is 'STUDENT' | 'SUB_REP' | 'MAIN_REP' {
   return typeof value === 'string' && ROSTER_ROLES.includes(value as Role);
 }

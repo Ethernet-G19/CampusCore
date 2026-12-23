@@ -106,6 +106,47 @@ class AuthWorkflowIntegrationTest {
         if (body instanceof Multipart multi) for (int i=0;i<multi.getCount();i++) text.append(content(multi.getBodyPart(i)));
         return text.toString();
     }
+    String registrationToken(MimeMessage message) throws Exception {
+        var match = Pattern.compile("/register\\?token=([a-f0-9-]+)").matcher(content(message));
+        assertTrue(match.find(), "Email must contain registration URL");
+        return match.group(1);
+    }
+
+    @Test void resendInvalidatesOldLinkAndReplacementLinkRedeems() throws Exception {
+        when(mail.createMimeMessage()).thenAnswer(call -> new MimeMessage((jakarta.mail.Session)null));
+        User admin = account(Role.SYSTEM_ADMIN);
+        Faculty faculty = faculties.saveAndFlush(new Faculty(null, "Resend " + UUID.randomUUID()));
+        Degree degree = degrees.saveAndFlush(new Degree(null, "Degree", faculty));
+        Batch batch = batches.saveAndFlush(new Batch(null, "Batch", "2026", degree));
+        String email = UUID.randomUUID() + "@uom.lk";
+        String oldToken = invitation(email, Role.STUDENT, faculty, batch, Instant.now().plusSeconds(3600));
+
+        ok(post("/api/v1/admin/invitations/resend", Map.of("email", email),
+                login(admin).get("accessToken").asText()));
+
+        ArgumentCaptor<MimeMessage> message = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mail).send(message.capture());
+        String newToken = registrationToken(message.getValue());
+        assertNotEquals(oldToken, newToken);
+        assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration(oldToken, PASSWORD), null)
+                .getStatusCode().value());
+        ok(post("/api/v1/auth/magic-link/redeem", registration(newToken, PASSWORD), null));
+        assertTrue(users.findByEmailIgnoreCase(email).orElseThrow().isActivated());
+    }
+
+    @Test void cancellingInvitationInvalidatesItsLink() throws Exception {
+        User admin = account(Role.SYSTEM_ADMIN);
+        String email = UUID.randomUUID() + "@uom.lk";
+        String oldToken = invitation(email, Role.STUDENT, null, null, Instant.now().plusSeconds(3600));
+
+        ok(post("/api/v1/admin/invitations/cancel", Map.of("email", email),
+                login(admin).get("accessToken").asText()));
+
+        assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration(oldToken, PASSWORD), null)
+                .getStatusCode().value());
+        assertTrue(users.findByEmailIgnoreCase(email).isEmpty());
+    }
+
     @Test void registrationLoginRefreshLogoutAndEmailWorkflow() throws Exception {
         when(mail.createMimeMessage()).thenAnswer(call -> new MimeMessage((jakarta.mail.Session)null));
         User admin = account(Role.SYSTEM_ADMIN);

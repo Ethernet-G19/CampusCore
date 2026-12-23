@@ -50,3 +50,5 @@ Backend runs on port `8080`.
 - `POST /api/v1/auth/refresh` — Rotates an active refresh token and returns a new token pair.
 
 Set `JWT_SECRET_KEY` to a private Base64-encoded key of at least 256 bits before starting the backend. Configure `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, and `MAIL_PASSWORD` for the SMTP provider. SMTP connection, read, and write timeouts default to 10 seconds and can be overridden with `MAIL_SMTP_CONNECTION_TIMEOUT`, `MAIL_SMTP_READ_TIMEOUT`, and `MAIL_SMTP_WRITE_TIMEOUT` (milliseconds).
+
+Resend and cancel use the same role-specific invitation permissions and organizational scope as the original invite.

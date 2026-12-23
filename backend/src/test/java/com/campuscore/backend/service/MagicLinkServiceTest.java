@@ -221,6 +221,33 @@ class MagicLinkServiceTest {
         verify(magicLinkTokenRepository, never()).save(any());
     }
 
+    @Test
+    void mainRepCannotManageMainRepInvitationInAssignedBatch() {
+        authorize(Role.MAIN_REP, faculty, batch);
+        MagicLinkToken pending = pendingInvitation("mainrep@uom.lk", Role.MAIN_REP, faculty, batch);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("mainrep@uom.lk"), any())).thenReturn(Optional.of(pending));
+
+        assertThrows(AccessDeniedException.class,
+                () -> magicLinkService.cancelPendingInvitation("mainrep@uom.lk", ACTOR_EMAIL));
+
+        verify(magicLinkTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void facultyAdminCannotManageFacultyAdminInvitation() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        MagicLinkToken pending = pendingInvitation("facultyadmin@uom.lk", Role.FACULTY_ADMIN, faculty, null);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("facultyadmin@uom.lk"), any())).thenReturn(Optional.of(pending));
+
+        assertThrows(AccessDeniedException.class,
+                () -> magicLinkService.resendPendingInvitation("facultyadmin@uom.lk", ACTOR_EMAIL));
+
+        verify(magicLinkTokenRepository, never()).save(any());
+        verifyNoInteractions(mailSender);
+    }
+
     private void authorize(Role role, Faculty assignedFaculty, Batch assignedBatch) {
         User actor = new User();
         actor.setEmail(ACTOR_EMAIL);

@@ -343,6 +343,9 @@ public class MagicLinkService {
     }
 
     private void requireInvitationScope(User actor, MagicLinkToken invitation) {
+        if (!canManageInvitationRole(actor.getRole(), invitation.getAssignedRole())) {
+            throw new AccessDeniedException("Your role cannot manage invitations for the invited role.");
+        }
         if (actor.getRole() == Role.SYSTEM_ADMIN) {
             return;
         }
@@ -360,6 +363,15 @@ public class MagicLinkService {
                 || !actor.getBatch().getId().equals(invitation.getBatch().getId()))) {
             throw new AccessDeniedException("Main Reps can manage invitations only in their assigned batch.");
         }
+    }
+
+    private boolean canManageInvitationRole(Role actorRole, Role invitedRole) {
+        return switch (actorRole) {
+            case SYSTEM_ADMIN -> invitedRole == Role.FACULTY_ADMIN || invitedRole == Role.STUDENT;
+            case FACULTY_ADMIN -> invitedRole == Role.MAIN_REP || invitedRole == Role.STUDENT;
+            case MAIN_REP -> invitedRole == Role.SUB_REP || invitedRole == Role.STUDENT;
+            default -> false;
+        };
     }
 
     private void validateBulkActorScope(User actor, Faculty faculty, Batch batch) {

@@ -9,6 +9,7 @@ import {
   promoteToSubRep,
   resendPendingInvitation,
 } from '@/services/onboardingService';
+import { canManagePendingInvitation } from '@/lib/onboarding-contract';
 import type {
   ActivationStatus,
   OnboardingContext,
@@ -386,7 +387,8 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
                       <td className="px-4 py-3.5 text-right">
                         {member.activationStatus === 'PENDING' &&
                         member.userId === null &&
-                        context.canManageOnboarding ? (
+                        context.canManageOnboarding &&
+                        canManagePendingInvitation(context.role, member.role) ? (
                           <div className="flex flex-wrap justify-end gap-2">
                             <button
                               type="button"
