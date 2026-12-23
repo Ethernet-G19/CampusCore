@@ -5,12 +5,20 @@ import com.campuscore.backend.controller.NoticeController;
 import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.Notice;
 import com.campuscore.backend.entity.User;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.Degree;
+import com.campuscore.backend.repository.BatchRepository;
+import com.campuscore.backend.repository.DegreeRepository;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.GlobalExceptionHandler;
 import com.campuscore.backend.repository.FacultyRepository;
 import com.campuscore.backend.repository.NoticeRepository;
 import com.campuscore.backend.repository.UserRepository;
 import com.campuscore.backend.service.NoticeService;
+import com.campuscore.backend.service.PollService;
+import com.campuscore.backend.repository.PollRepository;
+import com.campuscore.backend.repository.PollOptionRepository;
+import com.campuscore.backend.repository.PollVoteRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,11 +64,16 @@ class NoticeEndpointSecurityTest {
     @TestConfiguration
     @EnableWebMvc
     @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtService.class,
-            UserDetailsServiceImpl.class, NoticeController.class, NoticeService.class, GlobalExceptionHandler.class})
+            UserDetailsServiceImpl.class, NoticeController.class, NoticeService.class, PollService.class, GlobalExceptionHandler.class})
     static class Config {
         @Bean UserRepository users() { return mock(UserRepository.class); }
         @Bean FacultyRepository faculties() { return mock(FacultyRepository.class); }
         @Bean NoticeRepository notices() { return mock(NoticeRepository.class); }
+        @Bean DegreeRepository degrees() { return mock(DegreeRepository.class); }
+        @Bean BatchRepository batches() { return mock(BatchRepository.class); }
+        @Bean PollRepository polls() { return mock(PollRepository.class); }
+        @Bean PollOptionRepository pollOptions() { return mock(PollOptionRepository.class); }
+        @Bean PollVoteRepository pollVotes() { return mock(PollVoteRepository.class); }
     }
 
     @DynamicPropertySource
@@ -226,6 +239,27 @@ class NoticeEndpointSecurityTest {
         publish(actor, request).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.authorId").value(actor.getId().toString()));
         assertSame(actor, savedNotices.getFirst().getAuthor());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"MAIN_REP", "SUB_REP"})
+    void repsReachTheServiceAndMayPublishTheirOwnCohortNotice(Role role) throws Exception {
+        User rep = account(role, facultyA);
+        Degree degree = new Degree(UUID.randomUUID(), "AI", facultyA);
+        rep.setBatch(new Batch(UUID.randomUUID(), "AI-B24", "2024", "B24", degree));
+
+        publish(rep, body("BATCH", null)).andExpect(status().isCreated());
+
+        assertEquals(1, savedNotices.size());
+        assertEquals("B24", savedNotices.getFirst().getBatchNumber());
+        assertSame(facultyA, savedNotices.getFirst().getFaculty());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"SYSTEM_ADMIN", "FACULTY_ADMIN", "STUDENT"})
+    void nonRepsCannotPublishBatchNoticesOverHttp(Role role) throws Exception {
+        publish(account(role, facultyA), body("BATCH", null)).andExpect(status().isForbidden());
+        assertEquals(0, savedNotices.size());
     }
 
     private User account(Role role, Faculty faculty) {

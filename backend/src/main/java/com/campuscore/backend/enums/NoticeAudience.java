@@ -2,5 +2,7 @@ package com.campuscore.backend.enums;
 
 public enum NoticeAudience {
     GENERAL,
-    FACULTY
+    FACULTY,
+    BATCH,
+    DEGREE_BATCH
 }

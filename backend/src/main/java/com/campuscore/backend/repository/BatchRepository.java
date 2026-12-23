@@ -15,7 +15,12 @@ public interface BatchRepository extends JpaRepository<Batch, UUID> {
     @EntityGraph(attributePaths = {"degree", "degree.faculty"})
     Optional<Batch> findWithOrganizationById(UUID id);
 
+    @EntityGraph(attributePaths = "degree")
+    List<Batch> findByDegree_Faculty_IdAndBatchNumber(UUID facultyId, String batchNumber);
+
     List<Batch> findByDegreeId(UUID degreeId);
+
+    List<Batch> findByDegreeIdAndBatchNumber(UUID degreeId, String batchNumber);
 
     List<Batch> findByDegree_Faculty_Id(UUID facultyId);
 

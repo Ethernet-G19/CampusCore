@@ -79,7 +79,7 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
+            <!-- Read structured exclusion-constraint metadata when Hibernate omits its name. -->
         </dependency>
 
         <!-- Flyway Database Migrations (Ticket #20) -->

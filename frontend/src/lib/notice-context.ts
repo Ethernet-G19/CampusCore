@@ -31,3 +31,7 @@ export function parseNoticeContext(value: unknown): NoticeContext | null {
   const faculties = object(value) ? parseNoticeFaculties(value.faculties) : null;
   return session && faculties ? { ...session, faculties } : null;
 }
+
+export function parseNoticeDegrees(value: unknown): NoticeFaculty[] | null {
+  return parseNoticeFaculties(value);
+}
