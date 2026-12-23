@@ -266,7 +266,7 @@ class PollPostgresIntegrationTest {
         assertTrue(mainRepFeed.contains(noticeId));
         assertTrue(!subRepFeed.contains(noticeId));
     }
-    
+
     // ---------- foreign option and duplicate vote ----------
 
     @Test

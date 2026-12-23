@@ -26,7 +26,7 @@ const workspace: Destination[] = [
 const utilities: Destination[] = [
   { label: 'Study Resources', icon: 'book' },
   { label: 'Lost & Found', icon: 'search' },
-  { label: 'Facility Booking', icon: 'calendar' },
+  { label: 'Facility Booking', icon: 'calendar', href: '/dashboard/bookings' },
   { label: 'Free Slot Matcher', icon: 'clock' },
 ];
 

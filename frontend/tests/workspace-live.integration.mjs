@@ -13,7 +13,7 @@ import path from 'node:path';
 assert.equal(process.env.T8A_LIVE_TESTS, 'true', 'Explicitly enable T8A_LIVE_TESTS=true');
 const pgPort = process.env.T8A_PG_PORT || '5432';
 assert.match(pgPort || '', /^\d+$/, 'Supply the port of a dedicated test cluster');
-// The database below is brand new and ends in _test, so the shared server is safe to use.
+assert.notEqual(pgPort, '5432', 'Use a dedicated cluster');
 const win = process.platform === 'win32';
 const pgBin = process.env.T8A_PG_BIN || (win ? 'D:\\PostgreSQL\\17\\bin' : '/Applications/Postgres.app/Contents/Versions/latest/bin');
 const dbPassword = process.env.T8A_PG_PASSWORD || process.env.NOTICEBOARD_TEST_DB_PASSWORD || '';
@@ -108,8 +108,8 @@ before(async () => {
   await ready(api + '/api/v1/session', backend, 401);
   const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
   await ready(origin + '/dashboard', next, 307);
-  const versions = sql("SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank").split(/\r?\n/);
-  assert.deepEqual(versions.slice(0, 8), ['1', '2', '3', '4', '5', '6', '6.5', '7']);
+  const versions = sql("SELECT CASE WHEN success THEN version ELSE 'FAILED' END FROM flyway_schema_history WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank").split(/\r?\n/);
+  assert.deepEqual(versions, ['1', '2', '3', '4', '5', '6', '6.5', '7', '8']);
   const admin = await account('SYSTEM_ADMIN');
   facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
   facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);
@@ -225,7 +225,7 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
   } else { assert.ok(main.x < 40); await menu(page); }
   await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Home' }));
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).count(), role === 'SYSTEM_ADMIN' ? 1 : 0);
-  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 6);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 5);
   assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true] a, #workspace-sidebar [aria-disabled=true] button').count(), 0);
   await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
   await page.waitForURL('**/dashboard/notices'); await settled(page); await visible(page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }));
@@ -352,7 +352,7 @@ test('Academic Administration integration finding is reproducible and remains se
   const { page, actor } = await open(t, 'SYSTEM_ADMIN'); await settled(page);
   const requests = [];
   // Observe and abort legacy direct calls; never contact an existing service on port 8080.
-  await page.route(/http:\/\/localhost:8080\/api\/v1\/(faculties|degrees|batches)(\?|$)/, async route => {
+  await page.route(url => /^\/api\/v1\/(faculties|degrees|batches)$/.test(url.pathname), async route => {
     requests.push({ url: route.request().url(), authorization: route.request().headers().authorization });
     await route.abort('failed');
   });
@@ -362,6 +362,6 @@ test('Academic Administration integration finding is reproducible and remains se
   assert.equal(requests.length, 3); assert.ok(requests.every(r => !r.authorization));
   assert.equal((await fetch(api + '/api/v1/faculties')).status, 401);
   assert.equal((await spring('/api/v1/faculties', undefined, actor)).length, 2);
-  console.log('SEPARATE FINDING: academic browser calls localhost:8080 directly without Authorization; isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
+  console.log('SEPARATE FINDING: academic browser calls lack Authorization (API base may use configured rewrites); isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
   await page.getByRole('link', { name: 'Noticeboard', exact: true }).click(); await page.waitForURL('**/dashboard/notices'); await settled(page);
 });

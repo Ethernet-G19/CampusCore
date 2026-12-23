@@ -16,7 +16,7 @@ const originalBackend = process.env.BACKEND_URL;
 process.env.JWT_SECRET = signingKey.toString('base64');
 process.env.BACKEND_URL = 'http://notice-backend.test:8080';
 afterEach(() => {
-  globalThis.fetch = originalFetch;
+  globalThis.fetch = originalFetch; delete globalThis[Symbol.for('campuscore.refresh-client.v1')];
   process.env.JWT_SECRET = signingKey.toString('base64');
 });
 process.on('exit', () => {

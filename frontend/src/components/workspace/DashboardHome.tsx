@@ -63,8 +63,9 @@ export default function DashboardHome() {
         <section className="rounded-[20px] border border-[#E8EEF2] bg-white p-6 shadow-sm">
           <h3 className="font-bold">Quick access</h3>
           <Link href="/dashboard/notices" className="mt-4 block rounded-xl bg-[#F3F6FA] px-4 py-3 text-sm font-semibold text-[#006F8B] hover:bg-[#DDF3F3]">Browse campus notices</Link>
+          <Link href="/dashboard/bookings" className="mt-3 block rounded-xl bg-[#F3F6FA] px-4 py-3 text-sm font-semibold text-[#006F8B] hover:bg-[#DDF3F3]">Book a campus facility</Link>
           {canAccessAcademicAdmin(identity?.role) && <Link href="/admin/academic" className="mt-3 block rounded-xl bg-[#F3F6FA] px-4 py-3 text-sm font-semibold text-[#006F8B] hover:bg-[#DDF3F3]">Manage academics</Link>}
-          <p className="mt-4 text-xs leading-5 text-[#728496]">Calendar, bookings and other modules will appear as their Sprint 2 features are completed.</p>
+          <p className="mt-4 text-xs leading-5 text-[#728496]">Calendar and other modules will appear as their Sprint 2 features are completed.</p>
         </section>
       </aside>
     </div>
