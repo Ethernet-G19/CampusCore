@@ -233,16 +233,39 @@ public class CalendarService {
         if (actor.getRole() == Role.SYSTEM_ADMIN) {
             return true;
         }
-        boolean isCreator = event.getCreatedBy() != null && event.getCreatedBy().getId().equals(actor.getId());
         if (actor.getRole() == Role.FACULTY_ADMIN) {
-            return isCreator || (actor.getFaculty() != null
-                    && event.getFaculty() != null
-                    && actor.getFaculty().getId().equals(event.getFaculty().getId()));
+            return isSameFaculty(actor, event.getFaculty());
         }
         if (actor.getRole() == Role.MAIN_REP || actor.getRole() == Role.SUB_REP) {
-            return isCreator;
+            boolean isCreator = event.getCreatedBy() != null && event.getCreatedBy().getId().equals(actor.getId());
+            return isCreator && isWithinRepCurrentScope(event, actor);
         }
         return false;
+    }
+
+    private boolean isWithinRepCurrentScope(CalendarEvent event, User actor) {
+        if (event.getScope() == null) {
+            return false;
+        }
+        return switch (event.getScope()) {
+            case GENERAL, FACULTY -> false;
+            case DEGREE -> isSameFaculty(actor, event.getFaculty()) && isSameDegree(actor, event.getDegree());
+            case BATCH -> isSameFaculty(actor, event.getFaculty())
+                    && isSameDegree(actor, event.getDegree())
+                    && isSameBatch(actor, event.getBatch());
+        };
+    }
+
+    private boolean isSameFaculty(User actor, Faculty faculty) {
+        return actor.getFaculty() != null && faculty != null && actor.getFaculty().getId().equals(faculty.getId());
+    }
+
+    private boolean isSameDegree(User actor, Degree degree) {
+        return actor.getDegree() != null && degree != null && actor.getDegree().getId().equals(degree.getId());
+    }
+
+    private boolean isSameBatch(User actor, Batch batch) {
+        return actor.getBatch() != null && batch != null && actor.getBatch().getId().equals(batch.getId());
     }
 
     private void validateTimeRange(Instant from, Instant to) {

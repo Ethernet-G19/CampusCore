@@ -164,7 +164,7 @@ class SlotMatcherServiceTest {
         SlotMatchRequestDto req = new SlotMatchRequestDto();
         req.setFrom(Instant.parse("2026-11-19T04:00:00Z"));
         req.setTo(Instant.parse("2026-11-19T06:00:00Z"));
-        req.setMinDurationMinutes(20);
+        req.setMinDurationMinutes(29);
 
         assertThrows(CalendarValidationException.class,
                 () -> slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu"));

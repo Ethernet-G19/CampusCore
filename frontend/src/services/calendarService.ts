@@ -8,41 +8,10 @@ import type {
   SlotMatchResponseDto,
 } from '@/types/calendar';
 import { ApiError } from './api';
-
-let refreshInFlight: Promise<void> | null = null;
-
-async function send(url: string, options: RequestInit): Promise<Response> {
-  try {
-    return await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' });
-  } catch {
-    throw new ApiError(0, 'Connection Failed', 'Unable to reach the Calendar service');
-  }
-}
-
-async function refreshOnce(): Promise<void> {
-  if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      const response = await send('/api/auth/refresh', { method: 'POST' });
-      if (!response.ok) {
-        throw new ApiError(
-          response.status,
-          'Session Error',
-          response.status === 401 ? 'Please sign in again' : 'Session renewal unavailable; please try again'
-        );
-      }
-    })().finally(() => {
-      refreshInFlight = null;
-    });
-  }
-  return refreshInFlight;
-}
+import { requestWithRefresh } from './refresh-client';
 
 async function calendarRequest<T>(url: string, options: RequestInit): Promise<T> {
-  let response = await send(url, options);
-  if (response.status === 401) {
-    await refreshOnce();
-    response = await send(url, options);
-  }
+  const response = await requestWithRefresh(url, options);
 
   if (response.status === 204) {
     return undefined as T;
@@ -116,6 +85,11 @@ export function deleteMyBusySlot(id: string): Promise<void> {
 }
 
 export function searchFreeSlots(payload: SlotMatchRequestDto): Promise<SlotMatchResponseDto> {
+  if (!Number.isFinite(payload.minDurationMinutes) || payload.minDurationMinutes < 30) {
+    return Promise.reject(
+      new ApiError(400, 'Bad Request', 'Minimum meeting duration must be at least 30 minutes.')
+    );
+  }
   return calendarRequest<SlotMatchResponseDto>('/api/slot-matcher/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -200,6 +200,7 @@ class CalendarServiceTest {
         UUID eventId = UUID.randomUUID();
         CalendarEvent existing = new CalendarEvent();
         existing.setId(eventId);
+        existing.setScope(EventScope.BATCH);
         existing.setCreatedBy(mainRep);
         existing.setFaculty(faculty);
         existing.setDegree(degree);
@@ -256,6 +257,7 @@ class CalendarServiceTest {
         UUID eventId = UUID.randomUUID();
         CalendarEvent existing = new CalendarEvent();
         existing.setId(eventId);
+        existing.setScope(EventScope.BATCH);
         existing.setCreatedBy(mainRep);
         existing.setFaculty(faculty);
         existing.setDegree(degree);
@@ -308,5 +310,118 @@ class CalendarServiceTest {
 
         assertThrows(CalendarValidationException.class,
                 () -> calendarService.createEvent(req, "admin@campuscore.edu"));
+    }
+
+    @Test
+    void reassignedRepCannotEditOrDeleteFormerBatchEvent_andCanModifyIsFalse() {
+        Batch otherBatch = new Batch();
+        otherBatch.setId(UUID.randomUUID());
+        otherBatch.setName("Batch 25");
+        otherBatch.setYear("2025");
+        otherBatch.setDegree(degree);
+
+        User reassignedRep = new User();
+        reassignedRep.setId(mainRep.getId()); // same author ID
+        reassignedRep.setEmail("rep24@campuscore.edu");
+        reassignedRep.setRole(Role.MAIN_REP);
+        reassignedRep.setFaculty(faculty);
+        reassignedRep.setDegree(degree);
+        reassignedRep.setBatch(otherBatch); // reassigned to a different batch
+        reassignedRep.setActivated(true);
+
+        UUID eventId = UUID.randomUUID();
+        CalendarEvent formerBatchEvent = new CalendarEvent();
+        formerBatchEvent.setId(eventId);
+        formerBatchEvent.setTitle("Former Batch Event");
+        formerBatchEvent.setEventType(EventType.LECTURE);
+        formerBatchEvent.setScope(EventScope.BATCH);
+        formerBatchEvent.setFaculty(faculty);
+        formerBatchEvent.setDegree(degree);
+        formerBatchEvent.setBatch(batch);
+        formerBatchEvent.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        formerBatchEvent.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+        formerBatchEvent.setTimezone("Asia/Colombo");
+        formerBatchEvent.setCreatedBy(mainRep);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("rep24@campuscore.edu"))
+                .thenReturn(Optional.of(reassignedRep));
+        when(calendarEventRepository.findById(eventId)).thenReturn(Optional.of(formerBatchEvent));
+        when(calendarEventRepository.findScopedEventsInRange(
+                any(Instant.class), any(Instant.class), any(), any(), any()))
+                .thenReturn(List.of(formerBatchEvent));
+
+        CalendarEventRequestDto updateReq = new CalendarEventRequestDto();
+        updateReq.setTitle("Move to new batch");
+        updateReq.setEventType(EventType.LECTURE);
+        updateReq.setScope(EventScope.BATCH);
+        updateReq.setBatchId(otherBatch.getId());
+        updateReq.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        updateReq.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.updateEvent(eventId, updateReq, "rep24@campuscore.edu"));
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.deleteEvent(eventId, "rep24@campuscore.edu"));
+
+        List<CalendarEventResponseDto> listed = calendarService.getEvents(
+                Instant.parse("2026-11-19T00:00:00Z"),
+                Instant.parse("2026-11-21T00:00:00Z"),
+                "rep24@campuscore.edu"
+        );
+        assertEquals(1, listed.size());
+        org.junit.jupiter.api.Assertions.assertFalse(listed.get(0).canModify());
+    }
+
+    @Test
+    void facultyAdminOversightPermittedInCurrentFaculty_deniedAfterReassignment() {
+        User currentFacultyAdmin = new User();
+        currentFacultyAdmin.setId(UUID.randomUUID());
+        currentFacultyAdmin.setEmail("fa@campuscore.edu");
+        currentFacultyAdmin.setRole(Role.FACULTY_ADMIN);
+        currentFacultyAdmin.setFaculty(faculty);
+        currentFacultyAdmin.setActivated(true);
+
+        UUID eventId = UUID.randomUUID();
+        CalendarEvent repEvent = new CalendarEvent();
+        repEvent.setId(eventId);
+        repEvent.setTitle("Rep Batch Event");
+        repEvent.setEventType(EventType.LECTURE);
+        repEvent.setScope(EventScope.BATCH);
+        repEvent.setFaculty(faculty);
+        repEvent.setDegree(degree);
+        repEvent.setBatch(batch);
+        repEvent.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        repEvent.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+        repEvent.setTimezone("Asia/Colombo");
+        repEvent.setCreatedBy(mainRep);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("fa@campuscore.edu"))
+                .thenReturn(Optional.of(currentFacultyAdmin));
+        when(calendarEventRepository.findById(eventId)).thenReturn(Optional.of(repEvent));
+        when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
+        when(calendarEventRepository.save(any(CalendarEvent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CalendarEventRequestDto req = new CalendarEventRequestDto();
+        req.setTitle("Faculty Admin Oversight Update");
+        req.setEventType(EventType.LECTURE);
+        req.setScope(EventScope.BATCH);
+        req.setBatchId(batch.getId());
+        req.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        req.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+
+        CalendarEventResponseDto updated = calendarService.updateEvent(eventId, req, "fa@campuscore.edu");
+        assertEquals("Faculty Admin Oversight Update", updated.title());
+
+        // Now reassign the Faculty Admin to another faculty and confirm they lose modify/delete rights
+        Faculty otherFaculty = new Faculty();
+        otherFaculty.setId(UUID.randomUUID());
+        otherFaculty.setName("Faculty of Engineering");
+        currentFacultyAdmin.setFaculty(otherFaculty);
+        repEvent.setCreatedBy(currentFacultyAdmin);
+
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.updateEvent(eventId, req, "fa@campuscore.edu"));
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.deleteEvent(eventId, "fa@campuscore.edu"));
     }
 }
