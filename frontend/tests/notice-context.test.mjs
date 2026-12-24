@@ -12,7 +12,7 @@ const { NextRequest } = require('next/server');
 const key = randomBytes(64);
 process.env.JWT_SECRET = key.toString('base64');
 const originalFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = originalFetch; });
+afterEach(() => { globalThis.fetch = originalFetch; delete globalThis[Symbol.for('campuscore.refresh-client.v1')]; });
 
 function load(relativePath) {
   const cache = new Map();

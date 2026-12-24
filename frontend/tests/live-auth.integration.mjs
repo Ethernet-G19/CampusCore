@@ -69,6 +69,8 @@ try {
     try {
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
         const context = await browser.newContext({ viewport }); const page = await context.newPage();
+        const authEvents=[]; page.on('response', response => { const u=new URL(response.url()); if(u.pathname.includes('/auth/')) authEvents.push({path:u.pathname,status:response.status()}); });
+        await page.route(url => /^\/api\/v1\/(faculties|degrees|batches)$/.test(url.pathname), route => route.abort());
         await page.goto(origin + '/admin/academic'); await page.waitForURL('**/auth/login');
         await page.getByPlaceholder('email@university.edu').fill(fixture.email);
         await page.locator('input[type=password]').fill(fixture.password);
@@ -76,6 +78,8 @@ try {
         await page.waitForURL('**/admin/academic');
         await context.clearCookies({ name: 'campuscore_token' });
         await page.goto(origin + '/admin/academic'); await page.waitForURL('**/admin/academic');
+        for (let attempt = 0; attempt < 50 && !(await context.cookies()).some(cookie => cookie.name === 'campuscore_token'); attempt++) await new Promise(resolve => setTimeout(resolve, 100));
+        if (!(await context.cookies()).some(cookie => cookie.name === 'campuscore_token')) console.log('IAM cookie timing diagnostic', JSON.stringify({url:new URL(page.url()).pathname, authEvents, cookieNames:(await context.cookies()).map(cookie=>cookie.name)}));
         assert((await context.cookies()).some(cookie => cookie.name === 'campuscore_token' && cookie.httpOnly && cookie.secure));
         await page.getByRole('button', { name: 'Sign out', exact: true }).click();
         await page.waitForURL('**/auth/login');

@@ -3,6 +3,8 @@ package com.campuscore.backend.security;
 import com.campuscore.backend.config.SecurityConfig;
 import com.campuscore.backend.controller.CurrentSessionController;
 import com.campuscore.backend.entity.Faculty;
+import com.campuscore.backend.entity.Batch;
+import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.GlobalExceptionHandler;
@@ -75,14 +77,38 @@ class CurrentSessionSecurityTest {
         mvc.perform(get("/api/v1/session").header("Authorization", "Bearer " + jwt.generateToken(user)))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().json("{\"displayName\":\"Current User\",\"role\":\"" + role.name()
-                        + "\",\"facultyId\":\"" + faculty.getId() + "\",\"facultyName\":\"Assigned faculty\"}", true));
+                        + "\",\"facultyId\":\"" + faculty.getId() + "\",\"facultyName\":\"Assigned faculty\",\"batchId\":null,\"batchName\":null}", true));
     }
 
     @Test void noFacultyIsRepresentedAsNull() throws Exception {
         user.setFaculty(null);
         mvc.perform(get("/api/v1/session").header("Authorization", "Bearer " + jwt.generateToken(user)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.facultyId").isEmpty())
-                .andExpect(jsonPath("$.facultyName").isEmpty());
+                .andExpect(jsonPath("$.facultyName").isEmpty()).andExpect(jsonPath("$.batchId").isEmpty())
+                .andExpect(jsonPath("$.batchName").isEmpty());
+    }
+
+    @Test void representativeReceivesOnlyTheirAssignedBatchContext() throws Exception {
+        var batch = new Batch(UUID.randomUUID(), "Software Engineering 2026", "2026",
+                new Degree(UUID.randomUUID(), "Software Engineering", faculty));
+        user.setBatch(batch);
+        user.setRole(Role.MAIN_REP);
+        mvc.perform(get("/api/v1/session").header("Authorization", "Bearer " + jwt.generateToken(user)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("MAIN_REP"))
+                .andExpect(jsonPath("$.batchId").value(batch.getId().toString()))
+                .andExpect(jsonPath("$.batchName").value("Software Engineering 2026"));
+    }
+
+    @Test void studentReceivesTheirAssignedBatchContext() throws Exception {
+        var batch = new Batch(UUID.randomUUID(), "Software Engineering 2026", "2026",
+                new Degree(UUID.randomUUID(), "Software Engineering", faculty));
+        user.setRole(Role.STUDENT);
+        user.setBatch(batch);
+        mvc.perform(get("/api/v1/session").header("Authorization", "Bearer " + jwt.generateToken(user)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("STUDENT"))
+                .andExpect(jsonPath("$.facultyId").value(faculty.getId().toString()))
+                .andExpect(jsonPath("$.batchId").value(batch.getId().toString()))
+                .andExpect(jsonPath("$.batchName").value("Software Engineering 2026"));
     }
 
     @Test void liveRoleAndFacultyOverrideOldJwtAndClientParameters() throws Exception {

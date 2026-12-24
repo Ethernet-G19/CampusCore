@@ -67,3 +67,40 @@ test('neither service keeps its own refresh state', () => {
     assert.ok(source.includes("from './refresh-client'"), `${file} must use the shared refresh client`);
   }
 });
+test('expired Ledger and Noticeboard requests share one renewal and both recover', async () => {
+  const load = modules();
+  const { getNotices } = load('src/services/noticeService.ts');
+  const { getLedgerSummary } = load('src/services/ledgerService.ts');
+  const summary = { totalIncome: '25.00', totalExpenses: '0.00', netBalance: '25.00' };
+  const seen = new Map();
+  let refreshCalls = 0;
+  let releaseExpired;
+  const expired = new Promise(resolve => { releaseExpired = resolve; });
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(options.cache, 'no-store');
+    if (url === '/api/auth/refresh') {
+      assert.equal(options.method, 'POST');
+      refreshCalls++;
+      return new Response(null, { status: 204 });
+    }
+    const target = String(url).split('?')[0];
+    assert.ok(['/api/notices', '/api/ledger/summary'].includes(target));
+    const count = (seen.get(target) ?? 0) + 1;
+    seen.set(target, count);
+    if (count === 1) {
+      if (seen.size === 2) releaseExpired();
+      await expired;
+      return new Response(null, { status: 401 });
+    }
+    return Response.json(target === '/api/notices' ? [] : summary);
+  };
+
+  const results = await Promise.all([
+    getNotices(),
+    getLedgerSummary({ scope: 'FACULTY', facultyId: pollId }),
+  ]);
+  assert.deepEqual(results, [[], summary]);
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual([...seen.values()], [2, 2]);
+});

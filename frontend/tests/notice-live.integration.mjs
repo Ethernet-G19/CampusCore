@@ -20,7 +20,7 @@ assert.match(database, /^campuscore_noticeboard_live(?:_[a-z0-9]+)?_test$/, 'Use
 const win = process.platform === 'win32';
 const exe = win ? '.exe' : '';
 const pgBin = process.env.NOTICEBOARD_PG_BIN || (win ? 'D:\\PostgreSQL\\17\\bin' : '/Applications/Postgres.app/Contents/Versions/latest/bin');
-const dbPassword = process.env.NOTICEBOARD_LIVE_DB_PASSWORD || process.env.NOTICEBOARD_TEST_DB_PASSWORD || '';
+const dbPassword = process.env.NOTICEBOARD_PG_PASSWORD || process.env.NOTICEBOARD_LIVE_DB_PASSWORD || process.env.NOTICEBOARD_TEST_DB_PASSWORD || '';
 const dbUser = process.env.NOTICEBOARD_PG_USER || (win ? 'postgres' : process.env.USER);
 const pgPort = process.env.NOTICEBOARD_PG_PORT || '5432';
 assert.match(pgPort, /^\d+$/, 'Use a numeric local PostgreSQL port');
@@ -229,7 +229,7 @@ try {
 
   await check('MIGRATIONS', 'Flyway complete schema (V1-V6.5 and later) and validated Noticeboard CHECK constraints', async () => {
     const versions = sql("SELECT version || ':' || success::text FROM public.flyway_schema_history ORDER BY installed_rank;").split(/\r?\n/);
-    assert.deepEqual(versions.slice(0, 7), ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true', '6.5:true']);
+    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true', '6.5:true', '7:true', '8:true']);
     assert.ok(versions.every((v) => v.endsWith(':true')), `Failed migration found: ${versions.join(', ')}`);
     assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conrelid='public.notices'::regclass AND conname='ck_notice_audience_shape' AND convalidated;"), '1');
   });

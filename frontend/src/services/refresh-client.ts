@@ -29,11 +29,14 @@ export async function refreshOnce(observedGeneration = coordinator().generation)
   await state.inFlight;
 }
 
-export async function requestWithRefresh(url: string, options: RequestInit): Promise<Response> {
+export async function requestWithRefresh(
+  url: string, options: RequestInit, sendRequest = send,
+): Promise<Response> {
   const generation = coordinator().generation;
-  const response = await send(url, options);
+  const response = await sendRequest(url, options);
   if (response.status !== 401) return response;
   await refreshOnce(generation);
   // Retry only once after authentication recovery. Never retry a 403 or uncertain mutation.
-  return send(url, options);
+  options.signal?.throwIfAborted();
+  return sendRequest(url, options);
 }
