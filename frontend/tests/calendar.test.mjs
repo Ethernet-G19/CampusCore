@@ -148,3 +148,12 @@ test('formatSlotWindow displays end date when interval crosses midnight or spans
   assert.match(formatted, /Feb 3.*09:30/);
   assert.match(formatted, /Feb 4.*10:00/);
 });
+
+test('SlotMatcherView defines 30m default, 15/30/45/60/90/120 presets, and min=15 without step lock', () => {
+  const source = readFileSync(path.resolve('src/components/slot-matcher/SlotMatcherView.tsx'), 'utf8');
+  assert.match(source, /DURATION_PRESETS\s*=\s*\[15,\s*30,\s*45,\s*60,\s*90,\s*120\]/);
+  assert.match(source, /useState<number>\(30\)/);
+  assert.match(source, /min=\{15\}/);
+  assert.match(source, /max=\{1440\}/);
+  assert.doesNotMatch(source, /step=\{30\}/);
+});

@@ -44,6 +44,8 @@ public class SlotMatcherService {
     private static final int DISCLOSURE_GRID_MINUTES = 15;
     private static final long MAX_WINDOW_DAYS = 14L;
     private static final int MIN_DURATION_MINUTES = 15;
+    private static final int DEFAULT_DURATION_MINUTES = 30;
+    private static final int MAX_DURATION_MINUTES = 1440;
     private static final long MIN_PARTICIPANTS_FOR_PRIVACY = 3L;
     private static final String NO_COMMON_SLOTS_NOTE =
             "No common free slots meeting the minimum duration in this window.";
@@ -119,9 +121,14 @@ public class SlotMatcherService {
             throw new CalendarValidationException("Search window cannot exceed 14 days.");
         }
 
-        int minMinutes = request.getMinDurationMinutes() != null ? request.getMinDurationMinutes() : 0;
+        int minMinutes = request.getMinDurationMinutes() != null
+                ? request.getMinDurationMinutes()
+                : DEFAULT_DURATION_MINUTES;
         if (minMinutes < MIN_DURATION_MINUTES) {
             throw new CalendarValidationException("Minimum meeting duration must be at least 15 minutes.");
+        }
+        if (minMinutes > MAX_DURATION_MINUTES) {
+            throw new CalendarValidationException("Minimum meeting duration must not exceed 1440 minutes.");
         }
 
         ZoneId targetZone = parseZone(request.getZoneId());

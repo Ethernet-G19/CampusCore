@@ -103,7 +103,7 @@ test('simultaneous 401 responses across Calendar and Noticeboard coalesce into 1
   assert.equal(results.filter((r) => r.status === 'rejected').length, 0);
 });
 
-test('searchFreeSlots rejects < 15 minutes on client and accepts 15, 29, 30, 31 minutes', async () => {
+test('searchFreeSlots defaults to 30, accepts presets/custom >= 15, and rejects invalid durations', async () => {
   const { calendar } = loadClients();
   let fetchCalled = false;
 
@@ -122,18 +122,31 @@ test('searchFreeSlots rejects < 15 minutes on client and accepts 15, 29, 30, 31 
     });
   };
 
-  await assert.rejects(
-    calendar.searchFreeSlots({
-      from: '2026-12-07T02:30:00Z',
-      to: '2026-12-07T11:30:00Z',
-      minDurationMinutes: 14,
-      zoneId: 'Asia/Colombo',
-    }),
-    (err) => err.status === 400
-  );
-  assert.equal(fetchCalled, false);
+  for (const invalid of [14, 1441, Number.NaN]) {
+    fetchCalled = false;
+    await assert.rejects(
+      calendar.searchFreeSlots({
+        from: '2026-12-07T02:30:00Z',
+        to: '2026-12-07T11:30:00Z',
+        minDurationMinutes: invalid,
+        zoneId: 'Asia/Colombo',
+      }),
+      (err) => err.status === 400
+    );
+    assert.equal(fetchCalled, false);
+  }
 
-  for (const mins of [15, 29, 30, 31]) {
+  // Omitted minDurationMinutes defaults to 30
+  const defaulted = await calendar.searchFreeSlots({
+    from: '2026-12-07T02:30:00Z',
+    to: '2026-12-07T11:30:00Z',
+    zoneId: 'Asia/Colombo',
+  });
+  assert.equal(fetchCalled, true);
+  assert.equal(defaulted.minDurationMinutes, 30);
+
+  // Presets (15, 30, 45, 60, 90, 120) and custom values (29, 31) are accepted
+  for (const mins of [15, 29, 30, 31, 45, 60, 90, 120]) {
     fetchCalled = false;
     const ok = await calendar.searchFreeSlots({
       from: '2026-12-07T02:30:00Z',

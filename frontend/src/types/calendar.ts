@@ -90,7 +90,7 @@ export interface SlotMatchRequestDto {
   batchId?: string;
   from: string;
   to: string;
-  minDurationMinutes: number;
+  minDurationMinutes?: number;
   zoneId?: string;
 }
 

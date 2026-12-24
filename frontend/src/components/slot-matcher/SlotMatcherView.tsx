@@ -16,6 +16,7 @@ import type {
 } from '@/types/calendar';
 
 const DEFAULT_ZONE = 'Asia/Colombo';
+const DURATION_PRESETS = [15, 30, 45, 60, 90, 120] as const;
 
 const DAY_NAMES: Record<number, string> = {
   1: 'Monday',
@@ -148,8 +149,12 @@ export default function SlotMatcherView() {
       setSearchError('Window cannot exceed 14 days.');
       return;
     }
-    if (minDurationMinutes < 15) {
+    if (!Number.isFinite(minDurationMinutes) || !Number.isInteger(minDurationMinutes) || minDurationMinutes < 15) {
       setSearchError('Minimum duration must be at least 15 minutes.');
+      return;
+    }
+    if (minDurationMinutes > 1440) {
+      setSearchError('Minimum duration must not exceed 1440 minutes.');
       return;
     }
 
@@ -345,19 +350,41 @@ export default function SlotMatcherView() {
                   </div>
                 </div>
 
-                <div className="max-w-xs">
-                  <label className="mb-1 block text-xs font-semibold text-[#16383e]">
-                    Min Duration (mins, &ge; 15) *
+                <div className="space-y-2">
+                  <label
+                    htmlFor="slot-matcher-min-duration"
+                    className="block text-xs font-semibold text-[#16383e]"
+                  >
+                    Min Duration (mins, 15–1440) *
                   </label>
-                  <input
-                    type="number"
-                    min={15}
-                    max={1440}
-                    required
-                    value={minDurationMinutes}
-                    onChange={(e) => setMinDurationMinutes(Number(e.target.value))}
-                    className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
-                  />
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick duration presets">
+                    {DURATION_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setMinDurationMinutes(preset)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          minDurationMinutes === preset
+                            ? 'border-[#00798c] bg-[#00798c] text-white'
+                            : 'border-[#d6e4e3] bg-[#f9fbfb] text-[#16383e] hover:border-[#00798c]/50 hover:bg-[#e3f2f1]'
+                        }`}
+                      >
+                        {preset}m
+                      </button>
+                    ))}
+                  </div>
+                  <div className="max-w-xs">
+                    <input
+                      id="slot-matcher-min-duration"
+                      type="number"
+                      min={15}
+                      max={1440}
+                      required
+                      value={Number.isNaN(minDurationMinutes) ? '' : minDurationMinutes}
+                      onChange={(e) => setMinDurationMinutes(Number(e.target.value))}
+                      className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <button

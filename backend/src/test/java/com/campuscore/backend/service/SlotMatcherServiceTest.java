@@ -548,4 +548,81 @@ class SlotMatcherServiceTest {
         assertEquals(Instant.parse("2027-03-14T08:00:00Z"), res.freeSlots().get(1).startTime());
         assertEquals(Instant.parse("2027-03-14T08:30:00Z"), res.freeSlots().get(1).endTime());
     }
+
+    @Test
+    void searchFreeSlots_defaultsTo30WhenOmitted_acceptsPresets_andRejectsOver1440OrNegative() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+
+        for (int bad : List.of(-5, 0, 14, 1441)) {
+            SlotMatchRequestDto badReq = new SlotMatchRequestDto();
+            badReq.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
+            badReq.setTo(Instant.parse("2026-11-20T07:30:00Z"));
+            badReq.setMinDurationMinutes(bad);
+            assertThrows(CalendarValidationException.class,
+                    () -> slotMatcherService.searchFreeSlots(badReq, "member24@campuscore.edu"));
+        }
+
+        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(4L);
+        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(calendarEventRepository.findEventsAffectingBatchInRange(
+                any(Instant.class), any(Instant.class), any(), any(), any()))
+                .thenReturn(List.of());
+
+        User u2 = new User();
+        u2.setId(UUID.randomUUID());
+        User u3 = new User();
+        u3.setId(UUID.randomUUID());
+
+        UserBusySlot s1 = new UserBusySlot();
+        s1.setId(UUID.randomUUID());
+        s1.setUser(actor);
+        s1.setDayOfWeek((short) 5);
+        s1.setStartTime(LocalTime.of(9, 0));
+        s1.setEndTime(LocalTime.of(9, 30));
+        s1.setZoneId("Asia/Colombo");
+        s1.setActive(true);
+
+        UserBusySlot s2 = new UserBusySlot();
+        s2.setId(UUID.randomUUID());
+        s2.setUser(u2);
+        s2.setDayOfWeek((short) 5);
+        s2.setStartTime(LocalTime.of(9, 0));
+        s2.setEndTime(LocalTime.of(9, 30));
+        s2.setZoneId("Asia/Colombo");
+        s2.setActive(true);
+
+        UserBusySlot s3 = new UserBusySlot();
+        s3.setId(UUID.randomUUID());
+        s3.setUser(u3);
+        s3.setDayOfWeek((short) 5);
+        s3.setStartTime(LocalTime.of(9, 0));
+        s3.setEndTime(LocalTime.of(9, 30));
+        s3.setZoneId("Asia/Colombo");
+        s3.setActive(true);
+
+        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId()))
+                .thenReturn(List.of(s1, s2, s3));
+
+        // Omitted minDurationMinutes (explicitly null) defaults to 30
+        SlotMatchRequestDto defaultReq = new SlotMatchRequestDto();
+        defaultReq.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
+        defaultReq.setTo(Instant.parse("2026-11-20T07:30:00Z"));
+        defaultReq.setMinDurationMinutes(null);
+        defaultReq.setZoneId("Asia/Colombo");
+        SlotMatchResponseDto defaultRes = slotMatcherService.searchFreeSlots(defaultReq, "member24@campuscore.edu");
+        assertEquals(30, defaultRes.minDurationMinutes());
+
+        // Presets 15, 30, 45, 60, 90, 120 and custom values 29, 31 are all accepted
+        for (int valid : List.of(15, 29, 30, 31, 45, 60, 90, 120)) {
+            SlotMatchRequestDto okReq = new SlotMatchRequestDto();
+            okReq.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
+            okReq.setTo(Instant.parse("2026-11-20T07:30:00Z"));
+            okReq.setMinDurationMinutes(valid);
+            okReq.setZoneId("Asia/Colombo");
+            SlotMatchResponseDto okRes = slotMatcherService.searchFreeSlots(okReq, "member24@campuscore.edu");
+            assertEquals(valid, okRes.minDurationMinutes());
+            assertEquals(1, okRes.freeSlots().size());
+        }
+    }
 }
