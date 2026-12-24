@@ -233,6 +233,9 @@ public class CalendarService {
         if (actor.getRole() == Role.SYSTEM_ADMIN) {
             return true;
         }
+        if (event.getScope() == EventScope.GENERAL) {
+            return false;
+        }
         if (actor.getRole() == Role.FACULTY_ADMIN) {
             return isSameFaculty(actor, event.getFaculty());
         }
@@ -348,20 +351,34 @@ public class CalendarService {
                 if (role != Role.SYSTEM_ADMIN) {
                     throw new AccessDeniedException("Only System Admins can create GENERAL calendar events.");
                 }
+                if (request.getFacultyId() != null || request.getDegreeId() != null || request.getBatchId() != null) {
+                    throw new CalendarValidationException("GENERAL scope must not specify facultyId, degreeId, or batchId.");
+                }
+                faculty = null;
+                degree = null;
+                batch = null;
             }
             case FACULTY -> {
                 if (faculty == null) {
                     throw new CalendarValidationException("FACULTY scope requires a valid facultyId.");
+                }
+                if (request.getDegreeId() != null || request.getBatchId() != null) {
+                    throw new CalendarValidationException("FACULTY scope must not specify degreeId or batchId.");
                 }
                 if (role == Role.FACULTY_ADMIN) {
                     requireSameFaculty(actor, faculty.getId());
                 } else if (role == Role.MAIN_REP || role == Role.SUB_REP) {
                     throw new AccessDeniedException("Representatives cannot create FACULTY-wide events.");
                 }
+                degree = null;
+                batch = null;
             }
             case DEGREE -> {
                 if (faculty == null || degree == null) {
                     throw new CalendarValidationException("DEGREE scope requires a degreeId within a faculty.");
+                }
+                if (request.getBatchId() != null) {
+                    throw new CalendarValidationException("DEGREE scope must not specify batchId.");
                 }
                 if (role == Role.FACULTY_ADMIN) {
                     requireSameFaculty(actor, faculty.getId());
@@ -369,6 +386,7 @@ public class CalendarService {
                     requireSameFaculty(actor, faculty.getId());
                     requireSameDegree(actor, degree.getId());
                 }
+                batch = null;
             }
             case BATCH -> {
                 if (faculty == null || degree == null || batch == null) {

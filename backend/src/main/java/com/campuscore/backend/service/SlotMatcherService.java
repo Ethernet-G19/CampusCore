@@ -22,8 +22,12 @@ import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.zone.ZoneOffsetTransition;
+import java.time.zone.ZoneRules;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -37,10 +41,12 @@ public class SlotMatcherService {
 
     private static final String DEFAULT_ZONE = "Asia/Colombo";
     private static final ZoneId DISCLOSURE_GRID_ZONE = ZoneId.of(DEFAULT_ZONE);
-    private static final int DISCLOSURE_GRID_MINUTES = 30;
+    private static final int DISCLOSURE_GRID_MINUTES = 15;
     private static final long MAX_WINDOW_DAYS = 14L;
-    private static final int MIN_DURATION_MINUTES = 30;
+    private static final int MIN_DURATION_MINUTES = 15;
     private static final long MIN_PARTICIPANTS_FOR_PRIVACY = 3L;
+    private static final String NO_COMMON_SLOTS_NOTE =
+            "No common free slots meeting the minimum duration in this window.";
 
     private final UserBusySlotRepository userBusySlotRepository;
     private final CalendarEventRepository calendarEventRepository;
@@ -115,7 +121,7 @@ public class SlotMatcherService {
 
         int minMinutes = request.getMinDurationMinutes() != null ? request.getMinDurationMinutes() : 0;
         if (minMinutes < MIN_DURATION_MINUTES) {
-            throw new CalendarValidationException("Minimum meeting duration must be at least 30 minutes.");
+            throw new CalendarValidationException("Minimum meeting duration must be at least 15 minutes.");
         }
 
         ZoneId targetZone = parseZone(request.getZoneId());
@@ -191,8 +197,12 @@ public class SlotMatcherService {
 
             for (LocalDate date = slotStartDate; !date.isAfter(slotEndDate); date = date.plusDays(1)) {
                 if (slot.getDayOfWeek() == date.getDayOfWeek().getValue()) {
-                    Instant slotStart = ZonedDateTime.of(date, slot.getStartTime(), slotZone).toInstant();
-                    Instant slotEnd = ZonedDateTime.of(date, slot.getEndTime(), slotZone).toInstant();
+                    Instant slotStart = resolveWeeklySlotBoundary(date, slot.getStartTime(), slotZone, false);
+                    Instant slotEnd = resolveWeeklySlotBoundary(date, slot.getEndTime(), slotZone, true);
+
+                    if (!slotEnd.isAfter(slotStart)) {
+                        continue;
+                    }
 
                     Instant clippedStart = slotStart.isAfter(from) ? slotStart : from;
                     Instant clippedEnd = slotEnd.isBefore(to) ? slotEnd : to;
@@ -206,6 +216,8 @@ public class SlotMatcherService {
             }
         }
 
+        // Suppress free slots when fewer than 3 contributors overlap the queried window, using the
+        // exact same statusNote as an empty-result window so narrow queries cannot leak availability.
         if (overlappingContributors.size() < MIN_PARTICIPANTS_FOR_PRIVACY) {
             return new SlotMatchResponseDto(
                     batchId,
@@ -214,7 +226,7 @@ public class SlotMatcherService {
                     targetZone.getId(),
                     minMinutes,
                     participantCount,
-                    "Results suppressed for privacy: at least 3 batch members must have overlapping busy blocks in this window so individual availability cannot be inferred.",
+                    NO_COMMON_SLOTS_NOTE,
                     List.of()
             );
         }
@@ -240,7 +252,7 @@ public class SlotMatcherService {
         }
 
         String statusNote = freeSlots.isEmpty()
-                ? "No common free slots meeting the minimum duration in this window."
+                ? NO_COMMON_SLOTS_NOTE
                 : "Aggregated common free windows across active batch participants.";
 
         return new SlotMatchResponseDto(
@@ -265,6 +277,20 @@ public class SlotMatcherService {
         if (!duration.minus(minDuration).isNegative()) {
             target.add(new FreeSlotDto(snappedStart, snappedEnd, duration.toMinutes()));
         }
+    }
+
+    private Instant resolveWeeklySlotBoundary(LocalDate date, LocalTime time, ZoneId zone, boolean isEnd) {
+        LocalDateTime ldt = LocalDateTime.of(date, time);
+        ZoneRules rules = zone.getRules();
+        ZoneOffsetTransition transition = rules.getTransition(ldt);
+        if (transition != null && transition.isGap()) {
+            return transition.getInstant();
+        }
+        ZonedDateTime zdt = ZonedDateTime.of(ldt, zone);
+        if (isEnd && transition != null && transition.isOverlap()) {
+            zdt = zdt.withLaterOffsetAtOverlap();
+        }
+        return zdt.toInstant();
     }
 
     private Instant ceilToDisclosureGrid(Instant instant) {

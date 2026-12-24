@@ -424,4 +424,58 @@ class CalendarServiceTest {
         assertThrows(AccessDeniedException.class,
                 () -> calendarService.deleteEvent(eventId, "fa@campuscore.edu"));
     }
+
+    @Test
+    void generalScopeRejectsFacultyIdPayload_andFacultyAdminCannotModifyGeneralEvent() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("admin@campuscore.edu"))
+                .thenReturn(Optional.of(sysAdmin));
+        when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
+
+        CalendarEventRequestDto badGeneralReq = new CalendarEventRequestDto();
+        badGeneralReq.setTitle("General With Faculty");
+        badGeneralReq.setEventType(EventType.EVENT);
+        badGeneralReq.setScope(EventScope.GENERAL);
+        badGeneralReq.setFacultyId(faculty.getId());
+        badGeneralReq.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        badGeneralReq.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+
+        assertThrows(CalendarValidationException.class,
+                () -> calendarService.createEvent(badGeneralReq, "admin@campuscore.edu"));
+
+        User facultyAdmin = new User();
+        facultyAdmin.setId(UUID.randomUUID());
+        facultyAdmin.setEmail("fa@campuscore.edu");
+        facultyAdmin.setRole(Role.FACULTY_ADMIN);
+        facultyAdmin.setFaculty(faculty);
+        facultyAdmin.setActivated(true);
+
+        UUID generalEventId = UUID.randomUUID();
+        CalendarEvent generalEvent = new CalendarEvent();
+        generalEvent.setId(generalEventId);
+        generalEvent.setTitle("Campus General Event");
+        generalEvent.setEventType(EventType.EVENT);
+        generalEvent.setScope(EventScope.GENERAL);
+        generalEvent.setFaculty(faculty); // Even if legacy/synthetic row had a faculty
+        generalEvent.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        generalEvent.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+        generalEvent.setTimezone("Asia/Colombo");
+        generalEvent.setCreatedBy(sysAdmin);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("fa@campuscore.edu"))
+                .thenReturn(Optional.of(facultyAdmin));
+        when(calendarEventRepository.findById(generalEventId)).thenReturn(Optional.of(generalEvent));
+
+        CalendarEventRequestDto editReq = new CalendarEventRequestDto();
+        editReq.setTitle("Tampered General");
+        editReq.setEventType(EventType.EVENT);
+        editReq.setScope(EventScope.FACULTY);
+        editReq.setFacultyId(faculty.getId());
+        editReq.setStartTime(Instant.parse("2026-11-20T04:00:00Z"));
+        editReq.setEndTime(Instant.parse("2026-11-20T06:00:00Z"));
+
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.updateEvent(generalEventId, editReq, "fa@campuscore.edu"));
+        assertThrows(AccessDeniedException.class,
+                () -> calendarService.deleteEvent(generalEventId, "fa@campuscore.edu"));
+    }
 }

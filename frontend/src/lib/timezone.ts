@@ -29,12 +29,12 @@ function getZonedParts(date: Date, timeZone: string) {
 }
 
 /**
- * Converts a `YYYY-MM-DDTHH:mm[:ss]` string interpreted in `timeZone` into a UTC ISO-8601 timestamp.
- * Returns `null` if the format is invalid, `timeZone` is invalid, or the local time does not exist (e.g. DST spring-forward gap).
+ * Returns all valid UTC ISO-8601 timestamps for a `YYYY-MM-DDTHH:mm[:ss]` local datetime in `timeZone`,
+ * sorted earliest-first: `[]` for DST gaps, `[iso]` for normal times, `[earlierIso, laterIso]` for DST fall-back repeats.
  */
-export function zonedLocalToUtcIso(localDatetime: string, timeZone: string): string | null {
+export function resolveZonedLocalOccurrences(localDatetime: string, timeZone: string): string[] {
   const match = LOCAL_DATETIME_RE.exec(localDatetime.trim());
-  if (!match) return null;
+  if (!match) return [];
 
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -44,38 +44,62 @@ export function zonedLocalToUtcIso(localDatetime: string, timeZone: string): str
   const second = Number(match[6] ?? '0');
 
   const targetUtc = Date.UTC(year, month - 1, day, hour, minute, second, 0);
-  if (Number.isNaN(targetUtc)) return null;
+  if (Number.isNaN(targetUtc)) return [];
+
+  const matchesTarget = (ms: number) => {
+    const verify = getZonedParts(new Date(ms), timeZone);
+    return (
+      verify.year === year &&
+      verify.month === month &&
+      verify.day === day &&
+      verify.hour === hour &&
+      verify.minute === minute &&
+      verify.second === second
+    );
+  };
 
   try {
-    // Pass 1
-    const guess1 = new Date(targetUtc);
-    const p1 = getZonedParts(guess1, timeZone);
-    const asUtc1 = Date.UTC(p1.year, p1.month - 1, p1.day, p1.hour, p1.minute, p1.second, 0);
-    const corrected1 = targetUtc - (asUtc1 - targetUtc);
+    const found = new Set<number>();
+    // Probe offsets across all global UTC offsets [-14h, +14h] to find every valid occurrence (e.g. DST fall-back repeats)
+    for (let offsetHours = -14; offsetHours <= 14; offsetHours += 1) {
+      const probeMs = targetUtc + offsetHours * 3600_000;
+      const guess1 = new Date(probeMs);
+      const p1 = getZonedParts(guess1, timeZone);
+      const asUtc1 = Date.UTC(p1.year, p1.month - 1, p1.day, p1.hour, p1.minute, p1.second, 0);
+      const corrected1 = probeMs - (asUtc1 - targetUtc);
 
-    // Pass 2 (handles DST transitions accurately)
-    const guess2 = new Date(corrected1);
-    const p2 = getZonedParts(guess2, timeZone);
-    const asUtc2 = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute, p2.second, 0);
-    const finalMs = corrected1 + (targetUtc - asUtc2);
+      const guess2 = new Date(corrected1);
+      const p2 = getZonedParts(guess2, timeZone);
+      const asUtc2 = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute, p2.second, 0);
+      const finalMs = corrected1 + (targetUtc - asUtc2);
 
-    // Verify round-trip: rejects nonexistent local times during DST gaps or invalid calendar dates
-    const verify = getZonedParts(new Date(finalMs), timeZone);
-    if (
-      verify.year !== year ||
-      verify.month !== month ||
-      verify.day !== day ||
-      verify.hour !== hour ||
-      verify.minute !== minute ||
-      verify.second !== second
-    ) {
-      return null;
+      if (matchesTarget(finalMs)) {
+        found.add(finalMs);
+      }
     }
-
-    return new Date(finalMs).toISOString();
+    return Array.from(found)
+      .sort((a, b) => a - b)
+      .map((ms) => new Date(ms).toISOString());
   } catch {
-    return null;
+    return [];
   }
+}
+
+/**
+ * Converts a `YYYY-MM-DDTHH:mm[:ss]` string interpreted in `timeZone` into a UTC ISO-8601 timestamp.
+ * Returns `null` if the format is invalid, `timeZone` is invalid, or the local time does not exist (e.g. DST spring-forward gap).
+ */
+export function zonedLocalToUtcIso(
+  localDatetime: string,
+  timeZone: string,
+  occurrence: 'earlier' | 'later' = 'earlier'
+): string | null {
+  const occurrences = resolveZonedLocalOccurrences(localDatetime, timeZone);
+  if (occurrences.length === 0) return null;
+  if (occurrence === 'later' && occurrences.length > 1) {
+    return occurrences[occurrences.length - 1];
+  }
+  return occurrences[0];
 }
 
 /**
@@ -234,6 +258,37 @@ export function formatZonedInstantLabel(
     return new Intl.DateTimeFormat(locale, { ...options, timeZone }).format(date);
   } catch {
     return iso;
+  }
+}
+
+/**
+ * Formats a free-slot window in `zoneId`, displaying both start and end dates when the interval crosses midnight.
+ */
+export function formatSlotWindow(startIso: string, endIso: string, zoneId: string): string {
+  const tz = zoneId || 'Asia/Colombo';
+  try {
+    const startDate = new Date(startIso);
+    const endDate = new Date(endIso);
+    const dateFmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+    });
+    const timeFmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    const startKey = zonedDateKey(startDate, tz);
+    const endKey = zonedDateKey(endDate, tz);
+    if (startKey && endKey && startKey !== endKey) {
+      return `${dateFmt.format(startDate)}, ${timeFmt.format(startDate)} – ${dateFmt.format(endDate)}, ${timeFmt.format(endDate)}`;
+    }
+    return `${dateFmt.format(startDate)} • ${timeFmt.format(startDate)} – ${timeFmt.format(endDate)}`;
+  } catch {
+    return `${new Date(startIso).toLocaleString()} – ${new Date(endIso).toLocaleString()}`;
   }
 }
 

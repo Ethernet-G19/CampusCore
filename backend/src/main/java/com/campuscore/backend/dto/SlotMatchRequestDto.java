@@ -18,7 +18,7 @@ public class SlotMatchRequestDto {
     private Instant to;
 
     @NotNull(message = "Minimum duration in minutes is required")
-    @Min(value = 30, message = "Minimum meeting duration must be at least 30 minutes")
+    @Min(value = 15, message = "Minimum meeting duration must be at least 15 minutes")
     private Integer minDurationMinutes;
 
     @Size(max = 64, message = "Timezone identifier must not exceed 64 characters")

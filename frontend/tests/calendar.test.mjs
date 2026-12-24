@@ -130,3 +130,21 @@ test('getZonedFetchRange and getZonedWeekKeys keep Monday 00:30 Asia/Colombo in 
   assert.equal(range.from, '2026-12-20T18:30:00.000Z');
   assert.equal(range.to, '2026-12-27T18:29:59.999Z');
 });
+
+test('resolveZonedLocalOccurrences and zonedLocalToUtcIso handle Fall-back DST repeated hours', () => {
+  const { resolveZonedLocalOccurrences, zonedLocalToUtcIso, utcIsoToZonedLocal } = load('src/lib/timezone.ts');
+  // America/New_York falls back on 2027-11-07 at 02:00 (01:00-01:59 occurs twice: EDT -04:00 and EST -05:00)
+  const occurrences = resolveZonedLocalOccurrences('2027-11-07T01:30', 'America/New_York');
+  assert.deepEqual(occurrences, ['2027-11-07T05:30:00.000Z', '2027-11-07T06:30:00.000Z']);
+  assert.equal(zonedLocalToUtcIso('2027-11-07T01:30', 'America/New_York', 'earlier'), '2027-11-07T05:30:00.000Z');
+  assert.equal(zonedLocalToUtcIso('2027-11-07T01:30', 'America/New_York', 'later'), '2027-11-07T06:30:00.000Z');
+  assert.equal(utcIsoToZonedLocal('2027-11-07T06:30:00Z', 'America/New_York'), '2027-11-07T01:30');
+});
+
+test('formatSlotWindow displays end date when interval crosses midnight or spans multiple days', () => {
+  const { formatSlotWindow } = load('src/lib/timezone.ts');
+  // 2027-02-03 09:30 Asia/Colombo (04:00Z) -> 2027-02-04 10:00 Asia/Colombo (04:30Z)
+  const formatted = formatSlotWindow('2027-02-03T04:00:00Z', '2027-02-04T04:30:00Z', 'Asia/Colombo');
+  assert.match(formatted, /Feb 3.*09:30/);
+  assert.match(formatted, /Feb 4.*10:00/);
+});

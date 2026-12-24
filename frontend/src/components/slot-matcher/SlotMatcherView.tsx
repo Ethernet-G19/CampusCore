@@ -9,7 +9,7 @@ import {
   searchFreeSlots,
 } from '@/services/calendarService';
 import { ApiError } from '@/services/api';
-import { utcIsoToZonedLocal, zonedLocalToUtcIso } from '@/lib/timezone';
+import { formatSlotWindow, utcIsoToZonedLocal, zonedLocalToUtcIso } from '@/lib/timezone';
 import type {
   BusySlotResponseDto,
   SlotMatchResponseDto,
@@ -26,27 +26,6 @@ const DAY_NAMES: Record<number, string> = {
   6: 'Saturday',
   7: 'Sunday',
 };
-
-function formatSlotWindow(startIso: string, endIso: string, zoneId: string): string {
-  try {
-    const startDate = new Date(startIso);
-    const endDate = new Date(endIso);
-    const dateFmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: zoneId || DEFAULT_ZONE,
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-    });
-    const timeFmt = new Intl.DateTimeFormat('en-GB', {
-      timeZone: zoneId || DEFAULT_ZONE,
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    return `${dateFmt.format(startDate)} • ${timeFmt.format(startDate)} – ${timeFmt.format(endDate)}`;
-  } catch {
-    return `${new Date(startIso).toLocaleString()} – ${new Date(endIso).toLocaleTimeString()}`;
-  }
-}
 
 export default function SlotMatcherView() {
   const [mySlots, setMySlots] = useState<BusySlotResponseDto[]>([]);
@@ -169,8 +148,8 @@ export default function SlotMatcherView() {
       setSearchError('Window cannot exceed 14 days.');
       return;
     }
-    if (minDurationMinutes < 30) {
-      setSearchError('Minimum duration must be at least 30 minutes.');
+    if (minDurationMinutes < 15) {
+      setSearchError('Minimum duration must be at least 15 minutes.');
       return;
     }
 
@@ -210,7 +189,7 @@ export default function SlotMatcherView() {
               Free Slot Matcher
             </h1>
             <p className="mt-1 text-sm text-[#5c7277]">
-              Weekly busy blocks &amp; common batch free slots (max 14 days, min 30 mins).
+              Weekly busy blocks &amp; common batch free slots (max 14 days, min 15 mins).
             </p>
           </div>
 
@@ -368,12 +347,11 @@ export default function SlotMatcherView() {
 
                 <div className="max-w-xs">
                   <label className="mb-1 block text-xs font-semibold text-[#16383e]">
-                    Min Duration (mins, &ge; 30) *
+                    Min Duration (mins, &ge; 15) *
                   </label>
                   <input
                     type="number"
-                    min={30}
-                    step={30}
+                    min={15}
                     max={1440}
                     required
                     value={minDurationMinutes}

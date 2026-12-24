@@ -85,9 +85,9 @@ export function deleteMyBusySlot(id: string): Promise<void> {
 }
 
 export function searchFreeSlots(payload: SlotMatchRequestDto): Promise<SlotMatchResponseDto> {
-  if (!Number.isFinite(payload.minDurationMinutes) || payload.minDurationMinutes < 30) {
+  if (!Number.isFinite(payload.minDurationMinutes) || payload.minDurationMinutes < 15) {
     return Promise.reject(
-      new ApiError(400, 'Bad Request', 'Minimum meeting duration must be at least 30 minutes.')
+      new ApiError(400, 'Bad Request', 'Minimum meeting duration must be at least 15 minutes.')
     );
   }
   return calendarRequest<SlotMatchResponseDto>('/api/slot-matcher/search', {

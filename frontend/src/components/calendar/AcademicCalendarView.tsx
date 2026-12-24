@@ -18,6 +18,7 @@ import {
   getZonedFetchRange,
   getZonedMonthCells,
   getZonedWeekKeys,
+  resolveZonedLocalOccurrences,
   startOfWeekMondayKey,
   stepMonthDateKey,
   utcIsoToZonedLocal,
@@ -121,6 +122,9 @@ export default function AcademicCalendarView() {
   const [calendarContext, setCalendarContext] = useState<CalendarContextDto | null>(null);
   const requestSeqRef = useRef<number>(0);
   const navigationSeqRef = useRef<number>(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
 
   // Event creation / editing modal state
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -136,6 +140,10 @@ export default function AcademicCalendarView() {
   const [batchId, setBatchId] = useState<string>('');
   const [startLocal, setStartLocal] = useState<string>(() => `${zonedDateKey(new Date(), DEFAULT_ZONE)}T10:00`);
   const [endLocal, setEndLocal] = useState<string>(() => `${zonedDateKey(new Date(), DEFAULT_ZONE)}T11:00`);
+  const [startOccurrence, setStartOccurrence] = useState<'earlier' | 'later'>('earlier');
+  const [endOccurrence, setEndOccurrence] = useState<'earlier' | 'later'>('earlier');
+  const [initialEditStartLocal, setInitialEditStartLocal] = useState<string>('');
+  const [initialEditEndLocal, setInitialEditEndLocal] = useState<string>('');
   const [timezone, setTimezone] = useState<string>(DEFAULT_ZONE);
 
   const loadEvents = useCallback(async () => {
@@ -189,7 +197,53 @@ export default function AcademicCalendarView() {
     };
   }, []);
 
+  const closeModal = useCallback(() => {
+    setIsModalOpen(false);
+    setEditingEvent(null);
+    const trigger = lastFocusedRef.current;
+    lastFocusedRef.current = null;
+    if (trigger && typeof trigger.focus === 'function') {
+      requestAnimationFrame(() => trigger.focus());
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isModalOpen, closeModal]);
+
   const openCreateModal = () => {
+    lastFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setEditingEvent(null);
     setFormError(null);
     setTitle('');
@@ -207,10 +261,15 @@ export default function AcademicCalendarView() {
     const dayPrefix = selectedDayKey || zonedDateKey(new Date(), tz);
     setStartLocal(`${dayPrefix}T10:00`);
     setEndLocal(`${dayPrefix}T11:00`);
+    setStartOccurrence('earlier');
+    setEndOccurrence('earlier');
+    setInitialEditStartLocal('');
+    setInitialEditEndLocal('');
     setIsModalOpen(true);
   };
 
   const openEditModal = (ev: CalendarEventResponseDto) => {
+    lastFocusedRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setEditingEvent(ev);
     setFormError(null);
     setTitle(ev.title);
@@ -223,8 +282,22 @@ export default function AcademicCalendarView() {
     setBatchId(resolved.batchId);
     const tz = ev.timezone || DEFAULT_ZONE;
     setTimezone(tz);
-    setStartLocal(utcIsoToZonedLocal(ev.startTime, tz));
-    setEndLocal(utcIsoToZonedLocal(ev.endTime, tz));
+    const startVal = utcIsoToZonedLocal(ev.startTime, tz);
+    const endVal = utcIsoToZonedLocal(ev.endTime, tz);
+    setStartLocal(startVal);
+    setEndLocal(endVal);
+    setInitialEditStartLocal(startVal);
+    setInitialEditEndLocal(endVal);
+    const startOccurrences = resolveZonedLocalOccurrences(startVal, tz);
+    const endOccurrences = resolveZonedLocalOccurrences(endVal, tz);
+    const evStartMs = new Date(ev.startTime).getTime();
+    const evEndMs = new Date(ev.endTime).getTime();
+    setStartOccurrence(
+      startOccurrences.length > 1 && new Date(startOccurrences[1]).getTime() === evStartMs ? 'later' : 'earlier'
+    );
+    setEndOccurrence(
+      endOccurrences.length > 1 && new Date(endOccurrences[1]).getTime() === evEndMs ? 'later' : 'earlier'
+    );
     setIsModalOpen(true);
   };
 
@@ -260,8 +333,21 @@ export default function AcademicCalendarView() {
     setStatusMsg(null);
 
     const effectiveZone = timezone.trim() || DEFAULT_ZONE;
-    const startIso = zonedLocalToUtcIso(startLocal, effectiveZone);
-    const endIso = zonedLocalToUtcIso(endLocal, effectiveZone);
+    const preserveStart =
+      editingEvent !== null &&
+      effectiveZone === (editingEvent.timezone || DEFAULT_ZONE) &&
+      startLocal === initialEditStartLocal;
+    const preserveEnd =
+      editingEvent !== null &&
+      effectiveZone === (editingEvent.timezone || DEFAULT_ZONE) &&
+      endLocal === initialEditEndLocal;
+
+    const startIso = preserveStart
+      ? editingEvent!.startTime
+      : zonedLocalToUtcIso(startLocal, effectiveZone, startOccurrence);
+    const endIso = preserveEnd
+      ? editingEvent!.endTime
+      : zonedLocalToUtcIso(endLocal, effectiveZone, endOccurrence);
     if (!startIso || !endIso) {
       setFormError('Please provide valid start/end date/times (excluding nonexistent DST gap times) and a valid timezone.');
       return;
@@ -298,8 +384,7 @@ export default function AcademicCalendarView() {
         await createCalendarEvent(payload);
         setStatusMsg('Calendar event created.');
       }
-      setIsModalOpen(false);
-      setEditingEvent(null);
+      closeModal();
       if (savedNavSeq === navigationSeqRef.current) {
         await loadEvents();
       }
@@ -877,22 +962,26 @@ export default function AcademicCalendarView() {
       {/* Create / Edit Event Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b252a]/35 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-lg rounded-[24px] border border-[#e3eceb] bg-white p-6 text-[#0b252a] shadow-xl">
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="calendar-event-dialog-title"
+            className="w-full max-w-lg rounded-[24px] border border-[#e3eceb] bg-white p-6 text-[#0b252a] shadow-xl"
+          >
             <div className="mb-4 flex items-center justify-between border-b border-[#edf3f2] pb-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#00798c]">
                   Academic Calendar
                 </p>
-                <h2 className="text-lg font-bold text-[#0b252a]">
+                <h2 id="calendar-event-dialog-title" className="text-lg font-bold text-[#0b252a]">
                   {editingEvent ? 'Edit Calendar Event' : 'Create Calendar Event'}
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setIsModalOpen(false);
-                  setEditingEvent(null);
-                }}
+                aria-label="Close dialog"
+                onClick={closeModal}
                 className="rounded-full bg-[#f3f7f7] px-2.5 py-1 text-sm font-semibold text-[#5c7277] transition hover:bg-[#e3f2f1] hover:text-[#00798c]"
               >
                 ✕
@@ -907,8 +996,15 @@ export default function AcademicCalendarView() {
 
             <form onSubmit={(e) => void handleSubmitEvent(e)} className="space-y-4">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#16383e]">Title *</label>
+                <label
+                  htmlFor="calendar-event-title"
+                  className="mb-1 block text-xs font-semibold text-[#16383e]"
+                >
+                  Title *
+                </label>
                 <input
+                  ref={titleInputRef}
+                  id="calendar-event-title"
                   type="text"
                   required
                   maxLength={255}
@@ -1039,6 +1135,17 @@ export default function AcademicCalendarView() {
                     onChange={(e) => setStartLocal(e.target.value)}
                     className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-sm text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
                   />
+                  {resolveZonedLocalOccurrences(startLocal, timezone.trim() || DEFAULT_ZONE).length > 1 && (
+                    <select
+                      aria-label="Start time DST occurrence"
+                      value={startOccurrence}
+                      onChange={(e) => setStartOccurrence(e.target.value as 'earlier' | 'later')}
+                      className="mt-1.5 w-full rounded-lg border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1 text-xs text-[#0b252a]"
+                    >
+                      <option value="earlier">First occurrence (Daylight)</option>
+                      <option value="later">Second occurrence (Standard)</option>
+                    </select>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#16383e]">
@@ -1051,6 +1158,17 @@ export default function AcademicCalendarView() {
                     onChange={(e) => setEndLocal(e.target.value)}
                     className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-sm text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
                   />
+                  {resolveZonedLocalOccurrences(endLocal, timezone.trim() || DEFAULT_ZONE).length > 1 && (
+                    <select
+                      aria-label="End time DST occurrence"
+                      value={endOccurrence}
+                      onChange={(e) => setEndOccurrence(e.target.value as 'earlier' | 'later')}
+                      className="mt-1.5 w-full rounded-lg border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1 text-xs text-[#0b252a]"
+                    >
+                      <option value="earlier">First occurrence (Daylight)</option>
+                      <option value="later">Second occurrence (Standard)</option>
+                    </select>
+                  )}
                 </div>
               </div>
 
@@ -1080,10 +1198,7 @@ export default function AcademicCalendarView() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsModalOpen(false);
-                    setEditingEvent(null);
-                  }}
+                  onClick={closeModal}
                   className="rounded-full border border-[#d6e4e3] bg-white px-4 py-2 text-xs font-semibold text-[#16383e] transition hover:bg-[#f5f8f8]"
                 >
                   Cancel

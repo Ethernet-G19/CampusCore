@@ -103,20 +103,19 @@ test('simultaneous 401 responses across Calendar and Noticeboard coalesce into 1
   assert.equal(results.filter((r) => r.status === 'rejected').length, 0);
 });
 
-test('searchFreeSlots rejects < 30 minutes on client and accepts 30 minutes', async () => {
+test('searchFreeSlots rejects < 15 minutes on client and accepts 15, 29, 30, 31 minutes', async () => {
   const { calendar } = loadClients();
   let fetchCalled = false;
 
   globalThis.fetch = async (_url, options) => {
     fetchCalled = true;
     const body = JSON.parse(options.body);
-    assert.equal(body.minDurationMinutes, 30);
     return Response.json({
       batchId: '33333333-3333-3333-3333-333333333333',
       windowStart: '2026-12-07T02:30:00Z',
       windowEnd: '2026-12-07T11:30:00Z',
       zoneId: 'Asia/Colombo',
-      minDurationMinutes: 30,
+      minDurationMinutes: body.minDurationMinutes,
       participantCount: 4,
       statusNote: 'Aggregated common free windows across active batch participants.',
       freeSlots: [],
@@ -127,19 +126,22 @@ test('searchFreeSlots rejects < 30 minutes on client and accepts 30 minutes', as
     calendar.searchFreeSlots({
       from: '2026-12-07T02:30:00Z',
       to: '2026-12-07T11:30:00Z',
-      minDurationMinutes: 29,
+      minDurationMinutes: 14,
       zoneId: 'Asia/Colombo',
     }),
     (err) => err.status === 400
   );
   assert.equal(fetchCalled, false);
 
-  const ok = await calendar.searchFreeSlots({
-    from: '2026-12-07T02:30:00Z',
-    to: '2026-12-07T11:30:00Z',
-    minDurationMinutes: 30,
-    zoneId: 'Asia/Colombo',
-  });
-  assert.equal(fetchCalled, true);
-  assert.equal(ok.minDurationMinutes, 30);
+  for (const mins of [15, 29, 30, 31]) {
+    fetchCalled = false;
+    const ok = await calendar.searchFreeSlots({
+      from: '2026-12-07T02:30:00Z',
+      to: '2026-12-07T11:30:00Z',
+      minDurationMinutes: mins,
+      zoneId: 'Asia/Colombo',
+    });
+    assert.equal(fetchCalled, true);
+    assert.equal(ok.minDurationMinutes, mins);
+  }
 });

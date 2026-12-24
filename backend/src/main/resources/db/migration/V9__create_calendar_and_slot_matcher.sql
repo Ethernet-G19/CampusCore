@@ -25,9 +25,9 @@ CREATE TABLE calendar_events (
         end_time > start_time
     ),
     CONSTRAINT ck_calendar_event_scope_hierarchy CHECK (
-        (scope = 'GENERAL') OR
-        (scope = 'FACULTY' AND faculty_id IS NOT NULL) OR
-        (scope = 'DEGREE'  AND faculty_id IS NOT NULL AND degree_id IS NOT NULL) OR
+        (scope = 'GENERAL' AND faculty_id IS NULL AND degree_id IS NULL AND batch_id IS NULL) OR
+        (scope = 'FACULTY' AND faculty_id IS NOT NULL AND degree_id IS NULL AND batch_id IS NULL) OR
+        (scope = 'DEGREE'  AND faculty_id IS NOT NULL AND degree_id IS NOT NULL AND batch_id IS NULL) OR
         (scope = 'BATCH'   AND faculty_id IS NOT NULL AND degree_id IS NOT NULL AND batch_id IS NOT NULL)
     )
 );
