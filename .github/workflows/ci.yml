@@ -47,6 +47,11 @@ jobs:
       IAM_TEST_DB_URL: jdbc:postgresql://localhost:5432/campuscore_ci_test
       IAM_TEST_DB_USER: ci_user
       IAM_TEST_DB_PASSWORD: ci_throwaway_password
+      # Ledger PostgreSQL test (opt-in, so we switch it on)
+      LEDGER_POSTGRES_TESTS: "true"
+      LEDGER_TEST_DB_URL: jdbc:postgresql://localhost:5432/campuscore_ci_test
+      LEDGER_TEST_DB_USERNAME: ci_user
+      LEDGER_TEST_DB_PASSWORD: ci_throwaway_password
 
     defaults:
       run:
@@ -67,12 +72,30 @@ jobs:
           echo "::add-mask::$SECRET"
           echo "JWT_SECRET_KEY=$SECRET" >> "$GITHUB_ENV"
 
+      - name: Start a disposable PostgreSQL for the booking tests
+        run: |
+          ROOT=$(mktemp -d /tmp/campuscore-t8b-XXXXXX)
+          PGBIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)
+          DB="campuscore_t8b_$(openssl rand -hex 16)_test"
+          echo ci_throwaway_password > "$ROOT/pw"
+          "$PGBIN/initdb" -D "$ROOT/postgres-data" -U ci_user --pwfile="$ROOT/pw" --auth=scram-sha-256
+          "$PGBIN/pg_ctl" -D "$ROOT/postgres-data" -l "$ROOT/server.log" -o "-p 5433 -h 127.0.0.1 -k $ROOT" -w start
+          PGPASSWORD=ci_throwaway_password "$PGBIN/createdb" -h 127.0.0.1 -p 5433 -U ci_user "$DB"
+          echo "$DB" > "$ROOT/postgres-data/t8b-disposable-database"
+          {
+            echo "T8B_POSTGRES_TESTS=true"
+            echo "T8B_TEST_DB_URL=jdbc:postgresql://127.0.0.1:5433/$DB"
+            echo "T8B_TEST_DB_USERNAME=ci_user"
+            echo "T8B_TEST_DB_PASSWORD=ci_throwaway_password"
+            echo "T8B_TEST_PGDATA=$ROOT/postgres-data"
+          } >> "$GITHUB_ENV"
+
       - name: Test and package (Flyway V1..V5 + Hibernate validate run here)
         run: ./mvnw -B verify
 
       - name: Fail if the PostgreSQL tests were skipped
         run: |
-          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest; do
+          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest LedgerPostgresIntegrationTest PollPostgresIntegrationTest FacilityBookingPostgresIntegrationTest PollConcurrencyPostgresIntegrationTest; do
             f=$(ls target/surefire-reports/TEST-*."$t".xml 2>/dev/null | head -n1)
             if [ -z "$f" ]; then echo "::error::No report for $t"; exit 1; fi
             tests=$(grep -o ' tests="[0-9]*"' "$f" | head -n1 | grep -o '[0-9]*')
@@ -127,12 +150,29 @@ jobs:
       #   tests/notice-ui.test.mjs
       #   tests/live-auth.integration.mjs
       #   tests/notice-live.integration.mjs
+      #   tests/workspace-live.integration.mjs
+      #   tests/booking-ui.test.mjs
+      #   tests/booking-live.integration.mjs
+      #   tests/cross-module-live.integration.mjs
       - name: Unit tests (browser/live runners excluded, see comment above)
         run: >-
           node --test
           tests/auth.test.mjs
+          tests/batch-payload.test.mjs
           tests/notice.test.mjs
+          tests/notice-batch-contract.test.mjs
           tests/notice-context.test.mjs
+          tests/notice-delete-proxy.test.mjs
+          tests/notice-tabs.test.mjs
+          tests/poll-proxy.test.mjs
+          tests/refresh-shared.test.mjs
+          tests/workspace-shell.test.mjs
+          tests/booking.test.mjs
+          tests/booking-refresh-shared.test.mjs
+          tests/ledger-context.test.mjs
+          tests/ledger-dashboard-render.test.mjs
+          tests/ledger-proxy.test.mjs
+          tests/ledger-service.test.mjs
 
       - name: Production build
         run: npm run build
