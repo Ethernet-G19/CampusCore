@@ -4,6 +4,7 @@ import type {
   CalendarContextDto,
   CalendarEventRequestDto,
   CalendarEventResponseDto,
+  SlotMatcherConsentDto,
   SlotMatchRequestDto,
   SlotMatchResponseDto,
 } from '@/types/calendar';
@@ -63,6 +64,18 @@ export function updateCalendarEvent(
 export function deleteCalendarEvent(id: string): Promise<void> {
   return calendarRequest<void>(`/api/calendar/events/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+  });
+}
+
+export function getSlotMatcherConsent(): Promise<SlotMatcherConsentDto> {
+  return calendarRequest<SlotMatcherConsentDto>('/api/slot-matcher/consent', { method: 'GET' });
+}
+
+export function updateSlotMatcherConsent(consented: boolean): Promise<SlotMatcherConsentDto> {
+  return calendarRequest<SlotMatcherConsentDto>('/api/slot-matcher/consent', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ consented }),
   });
 }
 

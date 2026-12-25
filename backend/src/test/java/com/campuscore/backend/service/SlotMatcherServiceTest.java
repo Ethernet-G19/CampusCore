@@ -2,13 +2,16 @@ package com.campuscore.backend.service;
 
 import com.campuscore.backend.dto.SlotMatchRequestDto;
 import com.campuscore.backend.dto.SlotMatchResponseDto;
+import com.campuscore.backend.dto.SlotMatcherConsentDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
+import com.campuscore.backend.entity.SlotMatcherConsent;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.entity.UserBusySlot;
 import com.campuscore.backend.exception.CalendarValidationException;
 import com.campuscore.backend.repository.CalendarEventRepository;
+import com.campuscore.backend.repository.SlotMatcherConsentRepository;
 import com.campuscore.backend.repository.UserBusySlotRepository;
 import com.campuscore.backend.repository.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,7 +32,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -38,6 +43,9 @@ class SlotMatcherServiceTest {
 
     @Mock
     private UserBusySlotRepository userBusySlotRepository;
+
+    @Mock
+    private SlotMatcherConsentRepository slotMatcherConsentRepository;
 
     @Mock
     private CalendarEventRepository calendarEventRepository;
@@ -85,8 +93,7 @@ class SlotMatcherServiceTest {
         // ISO dayOfWeek for Friday = 5
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(4L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(4L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(4L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -172,8 +179,7 @@ class SlotMatcherServiceTest {
         assertThrows(CalendarValidationException.class,
                 () -> slotMatcherService.searchFreeSlots(req14, "member24@campuscore.edu"));
 
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(4L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(3L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -251,7 +257,7 @@ class SlotMatcherServiceTest {
     void searchFreeSlots_withFewerThanThreeParticipants_returnsEmptyForPrivacy() {
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(2L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(2L);
 
         SlotMatchRequestDto req = new SlotMatchRequestDto();
         req.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
@@ -264,11 +270,10 @@ class SlotMatcherServiceTest {
     }
 
     @Test
-    void searchFreeSlots_whenSparseContributors_suppressesResultsForPrivacy() {
+    void searchFreeSlots_whenOnlyOneOfTenBatchMembersConsented_reportsOneAndSuppresses() {
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(10L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(1L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(1L);
 
         SlotMatchRequestDto req = new SlotMatchRequestDto();
         req.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
@@ -276,8 +281,11 @@ class SlotMatcherServiceTest {
         req.setMinDurationMinutes(30);
 
         SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
-        assertEquals(10L, res.participantCount());
+        assertEquals(1L, res.participantCount());
         assertEquals(0, res.freeSlots().size());
+        assertEquals(
+                "Results suppressed for privacy: at least 3 consenting batch members are required.",
+                res.statusNote());
     }
 
     @Test
@@ -286,8 +294,7 @@ class SlotMatcherServiceTest {
         // In America/New_York (EST, UTC-5), Friday Nov 20 13:30 to 19:30 -> dayOfWeek = 5 (Friday)
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(5L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(5L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(5L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -360,8 +367,7 @@ class SlotMatcherServiceTest {
     void searchFreeSlots_whenThreeBatchContributorsExistOverall_returnsFreeSlotsRegardlessOfWindowOverlap() {
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(10L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(3L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -409,29 +415,32 @@ class SlotMatcherServiceTest {
         req.setZoneId("Asia/Colombo");
 
         SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(3L, res.participantCount());
         assertEquals(2, res.freeSlots().size());
         assertEquals(Instant.parse("2026-11-20T03:30:00Z"), res.freeSlots().get(0).startTime());
         assertEquals(Instant.parse("2026-11-20T04:30:00Z"), res.freeSlots().get(0).endTime());
         assertEquals(Instant.parse("2026-11-20T05:30:00Z"), res.freeSlots().get(1).startTime());
         assertEquals(Instant.parse("2026-11-20T07:30:00Z"), res.freeSlots().get(1).endTime());
 
-        // All-free window (Wednesday Nov 18, zero overlapping busy slots) still returns full free window when >= 3 contributors exist
+        // All-free window (Wednesday Nov 18, zero overlapping busy slots) still returns full free window when >= 3 consenting participants exist
         SlotMatchRequestDto allFreeReq = new SlotMatchRequestDto();
         allFreeReq.setFrom(Instant.parse("2026-11-18T03:30:00Z"));
         allFreeReq.setTo(Instant.parse("2026-11-18T07:30:00Z"));
         allFreeReq.setMinDurationMinutes(30);
         allFreeReq.setZoneId("Asia/Colombo");
         SlotMatchResponseDto allFreeRes = slotMatcherService.searchFreeSlots(allFreeReq, "member24@campuscore.edu");
+        assertEquals(3L, allFreeRes.participantCount());
         assertEquals(1, allFreeRes.freeSlots().size());
         assertEquals(Instant.parse("2026-11-18T03:30:00Z"), allFreeRes.freeSlots().get(0).startTime());
         assertEquals(Instant.parse("2026-11-18T07:30:00Z"), allFreeRes.freeSlots().get(0).endTime());
 
-        // Withdrawal reducing batch contributors to 2 suppresses results cleanly
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(2L);
+        // Withdrawal reducing consenting participants to 2 immediately drops participantCount and suppresses results
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(2L);
         SlotMatchResponseDto withdrawnRes = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(2L, withdrawnRes.participantCount());
         assertEquals(0, withdrawnRes.freeSlots().size());
         assertEquals(
-                "Results suppressed for privacy: at least 3 batch members must contribute busy blocks so individual availability cannot be inferred.",
+                "Results suppressed for privacy: at least 3 consenting batch members are required.",
                 withdrawnRes.statusNote());
     }
 
@@ -440,8 +449,7 @@ class SlotMatcherServiceTest {
         // Window: Friday Nov 20, 2026 08:00 to 13:00 Asia/Colombo (02:30 to 07:30 UTC)
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(5L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(3L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -516,8 +524,7 @@ class SlotMatcherServiceTest {
         // Window: 2027-03-14 06:00Z (01:00 EST) to 2027-03-14 08:30Z (04:30 EDT).
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(5L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(3L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -588,8 +595,7 @@ class SlotMatcherServiceTest {
                     () -> slotMatcherService.searchFreeSlots(badReq, "member24@campuscore.edu"));
         }
 
-        when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(4L);
-        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(3L);
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(3L);
         when(calendarEventRepository.findEventsAffectingBatchInRange(
                 any(Instant.class), any(Instant.class), any(), any(), any()))
                 .thenReturn(List.of());
@@ -674,5 +680,68 @@ class SlotMatcherServiceTest {
                 "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-22T03:30:00Z\",\"minDurationMinutes\":1440}",
                 SlotMatchRequestDto.class);
         assertEquals(1440, maxBound.getMinDurationMinutes());
+    }
+
+    @Test
+    void consentLifecycle_defaultsToFalse_enablesOptIn_andAllowsWithdrawal() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(slotMatcherConsentRepository.findByUserId(actor.getId()))
+                .thenReturn(Optional.empty());
+
+        SlotMatcherConsentDto initial = slotMatcherService.getMyConsent("member24@campuscore.edu");
+        assertFalse(initial.consented());
+
+        SlotMatcherConsent stored = new SlotMatcherConsent();
+        stored.setUser(actor);
+        stored.setConsented(true);
+        stored.setUpdatedAt(Instant.now());
+        when(slotMatcherConsentRepository.save(any(SlotMatcherConsent.class)))
+                .thenAnswer(inv -> {
+                    SlotMatcherConsent c = inv.getArgument(0);
+                    c.setUpdatedAt(Instant.now());
+                    return c;
+                });
+
+        SlotMatcherConsentDto optedIn = slotMatcherService.updateMyConsent(true, "member24@campuscore.edu");
+        assertTrue(optedIn.consented());
+
+        when(slotMatcherConsentRepository.findByUserId(actor.getId()))
+                .thenReturn(Optional.of(stored));
+        SlotMatcherConsentDto withdrawn = slotMatcherService.updateMyConsent(false, "member24@campuscore.edu");
+        assertFalse(withdrawn.consented());
+    }
+
+    @Test
+    void searchFreeSlots_whenNoCommonFreeWindowExists_returnsEmptyWithClearStatusNote() {
+        when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
+                .thenReturn(Optional.of(actor));
+        when(slotMatcherConsentRepository.countConsentedParticipantsInBatch(batch.getId())).thenReturn(3L);
+        when(calendarEventRepository.findEventsAffectingBatchInRange(
+                any(Instant.class), any(Instant.class), any(), any(), any()))
+                .thenReturn(List.of());
+
+        UserBusySlot fullBlock = new UserBusySlot();
+        fullBlock.setId(UUID.randomUUID());
+        fullBlock.setUser(actor);
+        fullBlock.setDayOfWeek((short) 5);
+        fullBlock.setStartTime(LocalTime.of(9, 0));
+        fullBlock.setEndTime(LocalTime.of(13, 0));
+        fullBlock.setZoneId("Asia/Colombo");
+        fullBlock.setActive(true);
+
+        when(userBusySlotRepository.findActiveSlotsForBatch(batch.getId()))
+                .thenReturn(List.of(fullBlock));
+
+        SlotMatchRequestDto req = new SlotMatchRequestDto();
+        req.setFrom(Instant.parse("2026-11-20T03:30:00Z"));
+        req.setTo(Instant.parse("2026-11-20T07:30:00Z"));
+        req.setMinDurationMinutes(30);
+        req.setZoneId("Asia/Colombo");
+
+        SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(3L, res.participantCount());
+        assertEquals(0, res.freeSlots().size());
+        assertEquals("No common free slots meeting the minimum duration in this window.", res.statusNote());
     }
 }

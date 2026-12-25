@@ -6,7 +6,9 @@ import {
   createMyBusySlot,
   deleteMyBusySlot,
   getMyBusySlots,
+  getSlotMatcherConsent,
   searchFreeSlots,
+  updateSlotMatcherConsent,
 } from '@/services/calendarService';
 import { ApiError } from '@/services/api';
 import { formatSlotWindow, utcIsoToZonedLocal, zonedLocalToUtcIso } from '@/lib/timezone';
@@ -30,6 +32,8 @@ const DAY_NAMES: Record<number, string> = {
 
 export default function SlotMatcherView() {
   const [mySlots, setMySlots] = useState<BusySlotResponseDto[]>([]);
+  const [consented, setConsented] = useState<boolean>(false);
+  const [savingConsent, setSavingConsent] = useState<boolean>(false);
   const [loadingSlots, setLoadingSlots] = useState<boolean>(true);
   const [slotError, setSlotError] = useState<string | null>(null);
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
@@ -60,8 +64,9 @@ export default function SlotMatcherView() {
     setLoadingSlots(true);
     setSlotError(null);
     try {
-      const list = await getMyBusySlots();
+      const [list, consent] = await Promise.all([getMyBusySlots(), getSlotMatcherConsent()]);
       setMySlots(list);
+      setConsented(consent.consented);
     } catch (err) {
       if (err instanceof ApiError) {
         setSlotError(err.message);
@@ -72,6 +77,30 @@ export default function SlotMatcherView() {
       setLoadingSlots(false);
     }
   }, []);
+
+  const handleToggleConsent = async () => {
+    setSlotError(null);
+    setSlotNotice(null);
+    setSavingConsent(true);
+    const next = !consented;
+    try {
+      const updated = await updateSlotMatcherConsent(next);
+      setConsented(updated.consented);
+      setSlotNotice(
+        updated.consented
+          ? 'You have opted in to batch slot matching.'
+          : 'You have withdrawn from batch slot matching.'
+      );
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setSlotError(err.message);
+      } else {
+        setSlotError('Unable to update matching participation consent.');
+      }
+    } finally {
+      setSavingConsent(false);
+    }
+  };
 
   useEffect(() => {
     void loadMySlots();
@@ -207,8 +236,47 @@ export default function SlotMatcherView() {
         </div>
 
         <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
-          {/* Left Column: Busy Blocks + Free Slot Search */}
+          {/* Left Column: Participation Consent + Busy Blocks + Free Slot Search */}
           <div className="flex flex-col gap-5 lg:col-span-7">
+            {/* Explicit Participation Consent */}
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-[24px] border border-[#e3eceb] bg-white p-5 shadow-[0_2px_12px_rgba(11,37,42,0.03)]">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xs font-bold uppercase tracking-[0.08em] text-[#64797e]">
+                    Batch Matching Participation
+                  </h2>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      consented
+                        ? 'bg-[#dff1ef] text-[#00798c]'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {consented ? 'Opted In' : 'Not Participating'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#5c7277]">
+                  Only batch members who explicitly opt in are included in group slot matching and participant counts. You can withdraw at any time.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleToggleConsent()}
+                disabled={savingConsent || loadingSlots}
+                className={`rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                  consented
+                    ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                    : 'bg-[#00798c] text-white hover:bg-[#006373]'
+                }`}
+              >
+                {savingConsent
+                  ? 'Saving...'
+                  : consented
+                    ? 'Withdraw Participation'
+                    : 'Enable Participation'}
+              </button>
+            </section>
+
             {/* Weekly Busy Blocks */}
             <section className="space-y-3.5 rounded-[24px] border border-[#e3eceb] bg-white p-5 shadow-[0_2px_12px_rgba(11,37,42,0.03)]">
               <div className="flex items-center justify-between">

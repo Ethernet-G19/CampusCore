@@ -227,9 +227,10 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).count(), role === 'SYSTEM_ADMIN' ? 1 : 0);
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Calendar', exact: true }).count(), 1);
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Free Slot Matcher', exact: true }).count(), 1);
-  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 2);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 3);
   await visible(page.locator('#workspace-sidebar [aria-disabled=true]').filter({ hasText: 'Study Resources' }));
   await visible(page.locator('#workspace-sidebar [aria-disabled=true]').filter({ hasText: 'Lost & Found' }));
+  await visible(page.locator('#workspace-sidebar [aria-disabled=true]').filter({ hasText: 'Settings' }));
   assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true] a, #workspace-sidebar [aria-disabled=true] button').count(), 0);
   await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
   await page.waitForURL('**/dashboard/notices'); await settled(page); await visible(page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }));

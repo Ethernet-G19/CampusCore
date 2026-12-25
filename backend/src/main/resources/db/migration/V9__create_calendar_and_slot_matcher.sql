@@ -59,3 +59,9 @@ CREATE TABLE user_busy_slots (
 
 CREATE INDEX idx_user_busy_slots_user_active ON user_busy_slots (user_id, is_active);
 CREATE INDEX idx_user_busy_slots_day         ON user_busy_slots (day_of_week);
+
+CREATE TABLE slot_matcher_consents (
+    user_id    UUID        PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    consented  BOOLEAN     NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

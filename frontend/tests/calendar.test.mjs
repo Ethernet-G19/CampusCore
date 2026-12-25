@@ -214,3 +214,56 @@ test('POST /api/slot-matcher/search rejects malformed minDurationMinutes with 40
   }
   assert.equal(capturedFetchCalls, 6);
 });
+
+test('GET/PUT /api/slot-matcher/consent validates boolean consented and forwards authenticated requests', async () => {
+  const token = await signRepToken();
+  const route = load('src/app/api/slot-matcher/consent/route.ts');
+
+  const badReq = new NextRequest('https://campus.test/api/slot-matcher/consent', {
+    method: 'PUT',
+    headers: {
+      origin: 'https://campus.test',
+      host: 'campus.test',
+      cookie: `campuscore_token=${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ consented: 'yes' }),
+  });
+  const badRes = await route.PUT(badReq);
+  assert.equal(badRes.status, 400);
+
+  let lastMethod = '';
+  globalThis.fetch = async (_url, init) => {
+    lastMethod = init?.method ?? '';
+    return new Response(JSON.stringify({ consented: true, updatedAt: '2026-12-25T09:00:00Z' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  const getReq = new NextRequest('https://campus.test/api/slot-matcher/consent', {
+    method: 'GET',
+    headers: {
+      origin: 'https://campus.test',
+      host: 'campus.test',
+      cookie: `campuscore_token=${token}`,
+    },
+  });
+  const getRes = await route.GET(getReq);
+  assert.equal(getRes.status, 200);
+  assert.equal(lastMethod, 'GET');
+
+  const putReq = new NextRequest('https://campus.test/api/slot-matcher/consent', {
+    method: 'PUT',
+    headers: {
+      origin: 'https://campus.test',
+      host: 'campus.test',
+      cookie: `campuscore_token=${token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ consented: true }),
+  });
+  const putRes = await route.PUT(putReq);
+  assert.equal(putRes.status, 200);
+  assert.equal(lastMethod, 'PUT');
+});

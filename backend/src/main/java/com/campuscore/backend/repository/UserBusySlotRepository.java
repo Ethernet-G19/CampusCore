@@ -36,8 +36,10 @@ public interface UserBusySlotRepository extends JpaRepository<UserBusySlot, UUID
     @Query("""
             SELECT s FROM UserBusySlot s
             JOIN FETCH s.user u
+            JOIN SlotMatcherConsent c ON c.userId = u.id
             WHERE u.batch.id = :batchId
               AND u.isActivated = true
+              AND c.consented = true
               AND s.isActive = true
             """)
     List<UserBusySlot> findActiveSlotsForBatch(@Param("batchId") UUID batchId);

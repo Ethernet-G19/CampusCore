@@ -110,3 +110,8 @@ export interface SlotMatchResponseDto {
   statusNote: string;
   freeSlots: FreeSlotDto[];
 }
+
+export interface SlotMatcherConsentDto {
+  consented: boolean;
+  updatedAt: string | null;
+}

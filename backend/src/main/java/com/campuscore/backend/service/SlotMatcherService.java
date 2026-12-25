@@ -5,13 +5,16 @@ import com.campuscore.backend.dto.BusySlotResponseDto;
 import com.campuscore.backend.dto.FreeSlotDto;
 import com.campuscore.backend.dto.SlotMatchRequestDto;
 import com.campuscore.backend.dto.SlotMatchResponseDto;
+import com.campuscore.backend.dto.SlotMatcherConsentDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.CalendarEvent;
+import com.campuscore.backend.entity.SlotMatcherConsent;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.entity.UserBusySlot;
 import com.campuscore.backend.exception.CalendarValidationException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
 import com.campuscore.backend.repository.CalendarEventRepository;
+import com.campuscore.backend.repository.SlotMatcherConsentRepository;
 import com.campuscore.backend.repository.UserBusySlotRepository;
 import com.campuscore.backend.repository.UserRepository;
 import org.springframework.security.access.AccessDeniedException;
@@ -49,17 +52,41 @@ public class SlotMatcherService {
             "No common free slots meeting the minimum duration in this window.";
 
     private final UserBusySlotRepository userBusySlotRepository;
+    private final SlotMatcherConsentRepository slotMatcherConsentRepository;
     private final CalendarEventRepository calendarEventRepository;
     private final UserRepository userRepository;
 
     public SlotMatcherService(
             UserBusySlotRepository userBusySlotRepository,
+            SlotMatcherConsentRepository slotMatcherConsentRepository,
             CalendarEventRepository calendarEventRepository,
             UserRepository userRepository
     ) {
         this.userBusySlotRepository = userBusySlotRepository;
+        this.slotMatcherConsentRepository = slotMatcherConsentRepository;
         this.calendarEventRepository = calendarEventRepository;
         this.userRepository = userRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public SlotMatcherConsentDto getMyConsent(String actorEmail) {
+        User actor = loadActor(actorEmail);
+        return slotMatcherConsentRepository.findByUserId(actor.getId())
+                .map(c -> new SlotMatcherConsentDto(c.isConsented(), c.getUpdatedAt()))
+                .orElse(new SlotMatcherConsentDto(false, null));
+    }
+
+    public SlotMatcherConsentDto updateMyConsent(boolean consented, String actorEmail) {
+        User actor = loadActor(actorEmail);
+        SlotMatcherConsent consent = slotMatcherConsentRepository.findByUserId(actor.getId())
+                .orElseGet(() -> {
+                    SlotMatcherConsent created = new SlotMatcherConsent();
+                    created.setUser(actor);
+                    return created;
+                });
+        consent.setConsented(consented);
+        SlotMatcherConsent saved = slotMatcherConsentRepository.save(consent);
+        return new SlotMatcherConsentDto(saved.isConsented(), saved.getUpdatedAt());
     }
 
     @Transactional(readOnly = true)
@@ -136,7 +163,7 @@ public class SlotMatcherService {
                 ? actorBatch.getDegree().getFaculty().getId()
                 : null;
 
-        long participantCount = userBusySlotRepository.countActiveParticipantsInBatch(batchId);
+        long participantCount = slotMatcherConsentRepository.countConsentedParticipantsInBatch(batchId);
         if (participantCount <= 0) {
             return new SlotMatchResponseDto(
                     batchId,
@@ -145,7 +172,7 @@ public class SlotMatcherService {
                     targetZone.getId(),
                     minMinutes,
                     0L,
-                    "No active batch participants found for slot matching.",
+                    "No consenting batch participants found for slot matching.",
                     List.of()
             );
         }
@@ -157,20 +184,7 @@ public class SlotMatcherService {
                     targetZone.getId(),
                     minMinutes,
                     participantCount,
-                    "Results suppressed for privacy: at least 3 active batch members are required.",
-                    List.of()
-            );
-        }
-        long contributorCount = userBusySlotRepository.countActiveContributorsInBatch(batchId);
-        if (contributorCount < MIN_PARTICIPANTS_FOR_PRIVACY) {
-            return new SlotMatchResponseDto(
-                    batchId,
-                    from,
-                    to,
-                    targetZone.getId(),
-                    minMinutes,
-                    participantCount,
-                    "Results suppressed for privacy: at least 3 batch members must contribute busy blocks so individual availability cannot be inferred.",
+                    "Results suppressed for privacy: at least 3 consenting batch members are required.",
                     List.of()
             );
         }
