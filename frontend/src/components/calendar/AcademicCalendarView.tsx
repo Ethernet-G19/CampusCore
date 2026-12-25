@@ -961,13 +961,13 @@ export default function AcademicCalendarView() {
 
       {/* Create / Edit Event Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b252a]/35 p-4 backdrop-blur-[1px]">
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#0b252a]/35 p-3 backdrop-blur-[1px] sm:items-center sm:p-4">
           <div
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="calendar-event-dialog-title"
-            className="w-full max-w-lg rounded-[24px] border border-[#e3eceb] bg-white p-6 text-[#0b252a] shadow-xl"
+            className="my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-[24px] border border-[#e3eceb] bg-white p-5 text-[#0b252a] shadow-xl sm:p-6"
           >
             <div className="mb-4 flex items-center justify-between border-b border-[#edf3f2] pb-3">
               <div>
@@ -1017,10 +1017,14 @@ export default function AcademicCalendarView() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                  <label
+                    htmlFor="calendar-event-type"
+                    className="mb-1 block text-xs font-semibold text-[#16383e]"
+                  >
                     Event Type *
                   </label>
                   <select
+                    id="calendar-event-type"
                     value={eventType}
                     onChange={(e) => setEventType(e.target.value as EventType)}
                     className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-sm text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
@@ -1033,8 +1037,14 @@ export default function AcademicCalendarView() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#16383e]">Scope *</label>
+                  <label
+                    htmlFor="calendar-event-scope"
+                    className="mb-1 block text-xs font-semibold text-[#16383e]"
+                  >
+                    Scope *
+                  </label>
                   <select
+                    id="calendar-event-scope"
                     value={scope}
                     onChange={(e) => setScope(e.target.value as EventScope)}
                     className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-sm text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
@@ -1051,10 +1061,14 @@ export default function AcademicCalendarView() {
               {(scope === 'FACULTY' || scope === 'DEGREE' || scope === 'BATCH') && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                    <label
+                      htmlFor="calendar-event-faculty"
+                      className="mb-1 block text-xs font-semibold text-[#16383e]"
+                    >
                       Faculty
                     </label>
                     <select
+                      id="calendar-event-faculty"
                       value={facultyId}
                       onChange={(e) => {
                         const nextFacultyId = e.target.value;
@@ -1077,10 +1091,14 @@ export default function AcademicCalendarView() {
                   </div>
                   {(scope === 'DEGREE' || scope === 'BATCH') && (
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                      <label
+                        htmlFor="calendar-event-degree"
+                        className="mb-1 block text-xs font-semibold text-[#16383e]"
+                      >
                         Degree
                       </label>
                       <select
+                        id="calendar-event-degree"
                         value={degreeId}
                         onChange={(e) => {
                           const nextDegreeId = e.target.value;
@@ -1102,10 +1120,14 @@ export default function AcademicCalendarView() {
                   )}
                   {scope === 'BATCH' && (
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                      <label
+                        htmlFor="calendar-event-batch"
+                        className="mb-1 block text-xs font-semibold text-[#16383e]"
+                      >
                         Batch
                       </label>
                       <select
+                        id="calendar-event-batch"
                         value={batchId}
                         onChange={(e) => setBatchId(e.target.value)}
                         className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-2.5 py-1.5 text-xs text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00798c]/15"
@@ -1125,10 +1147,14 @@ export default function AcademicCalendarView() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                  <label
+                    htmlFor="calendar-event-start"
+                    className="mb-1 block text-xs font-semibold text-[#16383e]"
+                  >
                     Start Time *
                   </label>
                   <input
+                    id="calendar-event-start"
                     type="datetime-local"
                     required
                     value={startLocal}
@@ -1148,10 +1174,14 @@ export default function AcademicCalendarView() {
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                  <label
+                    htmlFor="calendar-event-end"
+                    className="mb-1 block text-xs font-semibold text-[#16383e]"
+                  >
                     End Time *
                   </label>
                   <input
+                    id="calendar-event-end"
                     type="datetime-local"
                     required
                     value={endLocal}
@@ -1173,8 +1203,14 @@ export default function AcademicCalendarView() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#16383e]">Timezone</label>
+                <label
+                  htmlFor="calendar-event-timezone"
+                  className="mb-1 block text-xs font-semibold text-[#16383e]"
+                >
+                  Timezone
+                </label>
                 <input
+                  id="calendar-event-timezone"
                   type="text"
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
@@ -1183,10 +1219,14 @@ export default function AcademicCalendarView() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                <label
+                  htmlFor="calendar-event-description"
+                  className="mb-1 block text-xs font-semibold text-[#16383e]"
+                >
                   Description
                 </label>
                 <textarea
+                  id="calendar-event-description"
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}

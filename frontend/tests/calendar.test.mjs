@@ -157,3 +157,60 @@ test('SlotMatcherView defines 30m default, 15/30/45/60/90/120 presets, and min=1
   assert.match(source, /max=\{1440\}/);
   assert.doesNotMatch(source, /step=\{30\}/);
 });
+
+test('POST /api/slot-matcher/search rejects malformed minDurationMinutes with 400 and forwards valid bounds', async () => {
+  const token = await signRepToken();
+  const route = load('src/app/api/slot-matcher/search/route.ts');
+
+  for (const badDuration of [30.75, '', 'abc', '30', 14, 1441]) {
+    const badReq = new NextRequest('https://campus.test/api/slot-matcher/search', {
+      method: 'POST',
+      headers: {
+        origin: 'https://campus.test',
+        host: 'campus.test',
+        cookie: `campuscore_token=${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: '2026-11-20T03:30:00Z',
+        to: '2026-11-20T07:30:00Z',
+        minDurationMinutes: badDuration,
+        zoneId: 'Asia/Colombo',
+      }),
+    });
+    const res = await route.POST(badReq);
+    assert.equal(res.status, 400, `Expected 400 for minDurationMinutes=${JSON.stringify(badDuration)}`);
+  }
+
+  let capturedFetchCalls = 0;
+  globalThis.fetch = async () => {
+    capturedFetchCalls += 1;
+    return new Response(
+      JSON.stringify({ freeSlots: [], minDurationMinutes: 30, participantCount: 3 }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  };
+
+  for (const validBody of [
+    { from: '2026-11-20T03:30:00Z', to: '2026-11-20T07:30:00Z', zoneId: 'Asia/Colombo' },
+    { from: '2026-11-20T03:30:00Z', to: '2026-11-20T07:30:00Z', minDurationMinutes: 15, zoneId: 'Asia/Colombo' },
+    { from: '2026-11-20T03:30:00Z', to: '2026-11-20T07:30:00Z', minDurationMinutes: 29, zoneId: 'Asia/Colombo' },
+    { from: '2026-11-20T03:30:00Z', to: '2026-11-20T07:30:00Z', minDurationMinutes: 30, zoneId: 'Asia/Colombo' },
+    { from: '2026-11-20T03:30:00Z', to: '2026-11-20T07:30:00Z', minDurationMinutes: 31, zoneId: 'Asia/Colombo' },
+    { from: '2026-11-20T03:30:00Z', to: '2026-11-22T03:30:00Z', minDurationMinutes: 1440, zoneId: 'Asia/Colombo' },
+  ]) {
+    const okReq = new NextRequest('https://campus.test/api/slot-matcher/search', {
+      method: 'POST',
+      headers: {
+        origin: 'https://campus.test',
+        host: 'campus.test',
+        cookie: `campuscore_token=${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(validBody),
+    });
+    const res = await route.POST(okReq);
+    assert.equal(res.status, 200);
+  }
+  assert.equal(capturedFetchCalls, 6);
+});

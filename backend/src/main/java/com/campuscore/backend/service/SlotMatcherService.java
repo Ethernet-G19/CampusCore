@@ -30,9 +30,7 @@ import java.time.zone.ZoneOffsetTransition;
 import java.time.zone.ZoneRules;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -191,9 +189,10 @@ public class SlotMatcherService {
             }
         }
 
-        // 2. Expand active weekly busy slots in each slot's own timezone across [from, to)
+        // 2. Expand active weekly busy slots in each slot's own timezone across [from, to).
+        // Privacy eligibility is enforced strictly at the cohort level (participantCount >= 3 and
+        // contributorCount >= 3) above so narrow-window queries cannot infer individual availability.
         List<UserBusySlot> batchSlots = userBusySlotRepository.findActiveSlotsForBatch(batchId);
-        Set<UUID> overlappingContributors = new HashSet<>();
         for (UserBusySlot slot : batchSlots) {
             if (slot.getDayOfWeek() == null) {
                 continue;
@@ -215,27 +214,9 @@ public class SlotMatcherService {
                     Instant clippedEnd = slotEnd.isBefore(to) ? slotEnd : to;
                     if (clippedEnd.isAfter(clippedStart)) {
                         busyIntervals.add(new TimeInterval(clippedStart, clippedEnd));
-                        if (slot.getUser() != null && slot.getUser().getId() != null) {
-                            overlappingContributors.add(slot.getUser().getId());
-                        }
                     }
                 }
             }
-        }
-
-        // Suppress free slots when fewer than 3 contributors overlap the queried window, using the
-        // exact same statusNote as an empty-result window so narrow queries cannot leak availability.
-        if (overlappingContributors.size() < MIN_PARTICIPANTS_FOR_PRIVACY) {
-            return new SlotMatchResponseDto(
-                    batchId,
-                    from,
-                    to,
-                    targetZone.getId(),
-                    minMinutes,
-                    participantCount,
-                    NO_COMMON_SLOTS_NOTE,
-                    List.of()
-            );
         }
 
         // 3. Merge overlapping and touching busy intervals

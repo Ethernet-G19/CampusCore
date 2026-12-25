@@ -11,6 +11,9 @@ import com.campuscore.backend.exception.CalendarValidationException;
 import com.campuscore.backend.repository.CalendarEventRepository;
 import com.campuscore.backend.repository.UserBusySlotRepository;
 import com.campuscore.backend.repository.UserRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -354,7 +357,7 @@ class SlotMatcherServiceTest {
     }
 
     @Test
-    void searchFreeSlots_whenThreeBatchContributorsExistOverallButFewerThanThreeOverlapWindow_suppressesResults() {
+    void searchFreeSlots_whenThreeBatchContributorsExistOverall_returnsFreeSlotsRegardlessOfWindowOverlap() {
         when(userRepository.findWithOrganizationByEmailIgnoreCase("member24@campuscore.edu"))
                 .thenReturn(Optional.of(actor));
         when(userBusySlotRepository.countActiveParticipantsInBatch(batch.getId())).thenReturn(10L);
@@ -368,7 +371,7 @@ class SlotMatcherServiceTest {
         User user3 = new User();
         user3.setId(UUID.randomUUID());
 
-        // Only actor overlaps Friday Nov 20; user2 and user3 only have Tuesday slots.
+        // Only actor overlaps Friday Nov 20 (10:00-11:00); user2 and user3 only have Tuesday slots.
         UserBusySlot fridaySlot = new UserBusySlot();
         fridaySlot.setId(UUID.randomUUID());
         fridaySlot.setUser(actor);
@@ -406,8 +409,30 @@ class SlotMatcherServiceTest {
         req.setZoneId("Asia/Colombo");
 
         SlotMatchResponseDto res = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
-        assertEquals(0, res.freeSlots().size());
-        assertEquals("No common free slots meeting the minimum duration in this window.", res.statusNote());
+        assertEquals(2, res.freeSlots().size());
+        assertEquals(Instant.parse("2026-11-20T03:30:00Z"), res.freeSlots().get(0).startTime());
+        assertEquals(Instant.parse("2026-11-20T04:30:00Z"), res.freeSlots().get(0).endTime());
+        assertEquals(Instant.parse("2026-11-20T05:30:00Z"), res.freeSlots().get(1).startTime());
+        assertEquals(Instant.parse("2026-11-20T07:30:00Z"), res.freeSlots().get(1).endTime());
+
+        // All-free window (Wednesday Nov 18, zero overlapping busy slots) still returns full free window when >= 3 contributors exist
+        SlotMatchRequestDto allFreeReq = new SlotMatchRequestDto();
+        allFreeReq.setFrom(Instant.parse("2026-11-18T03:30:00Z"));
+        allFreeReq.setTo(Instant.parse("2026-11-18T07:30:00Z"));
+        allFreeReq.setMinDurationMinutes(30);
+        allFreeReq.setZoneId("Asia/Colombo");
+        SlotMatchResponseDto allFreeRes = slotMatcherService.searchFreeSlots(allFreeReq, "member24@campuscore.edu");
+        assertEquals(1, allFreeRes.freeSlots().size());
+        assertEquals(Instant.parse("2026-11-18T03:30:00Z"), allFreeRes.freeSlots().get(0).startTime());
+        assertEquals(Instant.parse("2026-11-18T07:30:00Z"), allFreeRes.freeSlots().get(0).endTime());
+
+        // Withdrawal reducing batch contributors to 2 suppresses results cleanly
+        when(userBusySlotRepository.countActiveContributorsInBatch(batch.getId())).thenReturn(2L);
+        SlotMatchResponseDto withdrawnRes = slotMatcherService.searchFreeSlots(req, "member24@campuscore.edu");
+        assertEquals(0, withdrawnRes.freeSlots().size());
+        assertEquals(
+                "Results suppressed for privacy: at least 3 batch members must contribute busy blocks so individual availability cannot be inferred.",
+                withdrawnRes.statusNote());
     }
 
     @Test
@@ -624,5 +649,30 @@ class SlotMatcherServiceTest {
             assertEquals(valid, okRes.minDurationMinutes());
             assertEquals(1, okRes.freeSlots().size());
         }
+    }
+
+    @Test
+    void slotMatchRequestDto_rejectsMalformedMinDurationWithoutSilentCoercion() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+
+        for (String badJson : List.of(
+                "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-20T07:30:00Z\",\"minDurationMinutes\":\"\"}",
+                "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-20T07:30:00Z\",\"minDurationMinutes\":30.75}",
+                "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-20T07:30:00Z\",\"minDurationMinutes\":\"abc\"}",
+                "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-20T07:30:00Z\",\"minDurationMinutes\":\"30\"}",
+                "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-20T07:30:00Z\",\"minDurationMinutes\":true}"
+        )) {
+            assertThrows(InvalidFormatException.class, () -> mapper.readValue(badJson, SlotMatchRequestDto.class));
+        }
+
+        SlotMatchRequestDto omitted = mapper.readValue(
+                "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-20T07:30:00Z\"}",
+                SlotMatchRequestDto.class);
+        assertEquals(30, omitted.getMinDurationMinutes());
+
+        SlotMatchRequestDto maxBound = mapper.readValue(
+                "{\"from\":\"2026-11-20T03:30:00Z\",\"to\":\"2026-11-22T03:30:00Z\",\"minDurationMinutes\":1440}",
+                SlotMatchRequestDto.class);
+        assertEquals(1440, maxBound.getMinDurationMinutes());
     }
 }

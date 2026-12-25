@@ -379,9 +379,13 @@ export default function SlotMatcherView() {
                       type="number"
                       min={15}
                       max={1440}
+                      step={1}
                       required
                       value={Number.isNaN(minDurationMinutes) ? '' : minDurationMinutes}
-                      onChange={(e) => setMinDurationMinutes(Number(e.target.value))}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setMinDurationMinutes(raw === '' ? Number.NaN : Number(raw));
+                      }}
                       className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
                     />
                   </div>

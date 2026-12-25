@@ -18,5 +18,22 @@ export async function POST(request: NextRequest) {
     return calendarErrorResponse(400, 'Invalid JSON request body');
   }
 
+  if (
+    rawBody &&
+    typeof rawBody === 'object' &&
+    !Array.isArray(rawBody) &&
+    Object.prototype.hasOwnProperty.call(rawBody, 'minDurationMinutes')
+  ) {
+    const mins = (rawBody as Record<string, unknown>).minDurationMinutes;
+    if (mins !== undefined && mins !== null) {
+      if (typeof mins !== 'number' || !Number.isInteger(mins) || mins < 15 || mins > 1440) {
+        return calendarErrorResponse(
+          400,
+          'Minimum meeting duration must be a whole number between 15 and 1440 minutes.'
+        );
+      }
+    }
+  }
+
   return forwardBackend('/api/v1/slot-matcher/search', 'POST', auth.token, JSON.stringify(rawBody));
 }
