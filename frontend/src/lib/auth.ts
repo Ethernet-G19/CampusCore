@@ -5,7 +5,7 @@ export const INVITATION_COOKIE_NAME = 'campuscore_invitation';
 const roles = ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP', 'STUDENT'];
 
 export function getJwtSecretKey() {
-  const secret = process.env.JWT_SECRET;
+  const secret = process.env.JWT_SECRET || process.env.JWT_SECRET_KEY;
   if (!secret) throw new Error('JWT_SECRET must contain the backend Base64 signing key');
   const key = Uint8Array.from(atob(secret), (character) => character.charCodeAt(0));
   if (key.length < 32) throw new Error('JWT signing key must contain at least 32 bytes');

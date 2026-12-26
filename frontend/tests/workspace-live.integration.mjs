@@ -109,7 +109,7 @@ before(async () => {
   const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
   await ready(origin + '/dashboard', next, 307);
   const versions = sql("SELECT CASE WHEN success THEN version ELSE 'FAILED' END FROM flyway_schema_history WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank").split(/\r?\n/);
-  assert.deepEqual(versions, ['1', '2', '3', '4', '5', '6', '6.5', '7', '8']);
+  assert.deepEqual(versions, ['1', '2', '3', '4', '5', '6', '6.5', '7', '8', '9']);
   const admin = await account('SYSTEM_ADMIN');
   facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
   facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);
@@ -225,7 +225,12 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
   } else { assert.ok(main.x < 40); await menu(page); }
   await visible(page.locator('#workspace-sidebar a[aria-current=page]').filter({ hasText: 'Home' }));
   assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).count(), role === 'SYSTEM_ADMIN' ? 1 : 0);
-  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 5);
+  assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Calendar', exact: true }).count(), 1);
+  assert.equal(await page.locator('#workspace-sidebar').getByRole('link', { name: 'Free Slot Matcher', exact: true }).count(), 1);
+  assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true]').count(), 3);
+  await visible(page.locator('#workspace-sidebar [aria-disabled=true]').filter({ hasText: 'Study Resources' }));
+  await visible(page.locator('#workspace-sidebar [aria-disabled=true]').filter({ hasText: 'Lost & Found' }));
+  await visible(page.locator('#workspace-sidebar [aria-disabled=true]').filter({ hasText: 'Settings' }));
   assert.equal(await page.locator('#workspace-sidebar [aria-disabled=true] a, #workspace-sidebar [aria-disabled=true] button').count(), 0);
   await page.locator('#workspace-sidebar').getByRole('link', { name: 'Noticeboard', exact: true }).click();
   await page.waitForURL('**/dashboard/notices'); await settled(page); await visible(page.getByRole('heading', { name: 'Campus Noticeboard', exact: true }));
