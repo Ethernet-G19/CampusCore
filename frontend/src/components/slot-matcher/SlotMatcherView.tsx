@@ -60,22 +60,35 @@ export default function SlotMatcherView() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [matchResult, setMatchResult] = useState<SlotMatchResponseDto | null>(null);
   const searchSeqRef = useRef<number>(0);
+  const slotsSeqRef = useRef<number>(0);
+  const consentSeqRef = useRef<number>(0);
+  const pendingConsentWritesRef = useRef<number>(0);
 
   const loadMySlots = useCallback(async () => {
+    const readSeq = ++slotsSeqRef.current;
+    const consentReadSeq = ++consentSeqRef.current;
     setLoadingSlots(true);
     setSlotError(null);
     try {
       const [list, consent] = await Promise.all([getMyBusySlots(), getSlotMatcherConsent()]);
-      setMySlots(list);
-      setConsented(consent.consented);
+      if (readSeq === slotsSeqRef.current) {
+        setMySlots(list);
+      }
+      if (pendingConsentWritesRef.current === 0 && consentReadSeq === consentSeqRef.current) {
+        setConsented(consent.consented);
+      }
     } catch (err) {
-      if (err instanceof ApiError) {
-        setSlotError(err.message);
-      } else {
-        setSlotError('Unable to load weekly busy slots.');
+      if (readSeq === slotsSeqRef.current) {
+        if (err instanceof ApiError) {
+          setSlotError(err.message);
+        } else {
+          setSlotError('Unable to load weekly busy slots.');
+        }
       }
     } finally {
-      setLoadingSlots(false);
+      if (readSeq === slotsSeqRef.current) {
+        setLoadingSlots(false);
+      }
     }
   }, []);
 
@@ -83,12 +96,14 @@ export default function SlotMatcherView() {
     setSlotError(null);
     setSlotNotice(null);
     setSavingConsent(true);
+    pendingConsentWritesRef.current += 1;
     // Invalidate any in-flight search so pre-change results cannot land after consent changes.
     searchSeqRef.current += 1;
     setSearching(false);
     const next = !consented;
     try {
       const updated = await updateSlotMatcherConsent(next);
+      consentSeqRef.current += 1;
       searchSeqRef.current += 1;
       setConsented(updated.consented);
       setMatchResult(null);
@@ -106,6 +121,7 @@ export default function SlotMatcherView() {
         setSlotError('Unable to update matching participation consent.');
       }
     } finally {
+      pendingConsentWritesRef.current = Math.max(0, pendingConsentWritesRef.current - 1);
       setSavingConsent(false);
     }
   };

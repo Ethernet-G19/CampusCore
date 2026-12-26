@@ -268,9 +268,14 @@ test('GET/PUT /api/slot-matcher/consent validates boolean consented and forwards
   assert.equal(lastMethod, 'PUT');
 });
 
-test('SlotMatcherView invalidates in-flight searches and clears results when consent changes', () => {
+test('SlotMatcherView invalidates in-flight searches and guards consent reads against newer mutations', () => {
   const source = readFileSync(path.resolve('src/components/slot-matcher/SlotMatcherView.tsx'), 'utf8');
   assert.match(source, /searchSeqRef\s*=\s*useRef<number>\(0\)/);
+  assert.match(source, /slotsSeqRef\s*=\s*useRef<number>\(0\)/);
+  assert.match(source, /consentSeqRef\s*=\s*useRef<number>\(0\)/);
+  assert.match(source, /pendingConsentWritesRef\s*=\s*useRef<number>\(0\)/);
+  assert.match(source, /pendingConsentWritesRef\.current === 0 && consentReadSeq === consentSeqRef\.current/);
+  assert.match(source, /consentSeqRef\.current\s*\+=\s*1[\s\S]*searchSeqRef\.current\s*\+=\s*1[\s\S]*setConsented\(updated\.consented\)/);
   assert.match(source, /searchSeqRef\.current\s*\+=\s*1[\s\S]*updateSlotMatcherConsent[\s\S]*setMatchResult\(null\)/);
   assert.match(source, /if\s*\(searchSeq\s*!==\s*searchSeqRef\.current\)\s*\{\s*return;\s*\}/);
 });
