@@ -8,7 +8,6 @@ import com.campuscore.backend.dto.SlotMatchResponseDto;
 import com.campuscore.backend.dto.SlotMatcherConsentDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.CalendarEvent;
-import com.campuscore.backend.entity.SlotMatcherConsent;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.entity.UserBusySlot;
 import com.campuscore.backend.exception.CalendarValidationException;
@@ -19,6 +18,7 @@ import com.campuscore.backend.repository.UserBusySlotRepository;
 import com.campuscore.backend.repository.UserRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DateTimeException;
@@ -78,15 +78,9 @@ public class SlotMatcherService {
 
     public SlotMatcherConsentDto updateMyConsent(boolean consented, String actorEmail) {
         User actor = loadActor(actorEmail);
-        SlotMatcherConsent consent = slotMatcherConsentRepository.findByUserId(actor.getId())
-                .orElseGet(() -> {
-                    SlotMatcherConsent created = new SlotMatcherConsent();
-                    created.setUser(actor);
-                    return created;
-                });
-        consent.setConsented(consented);
-        SlotMatcherConsent saved = slotMatcherConsentRepository.save(consent);
-        return new SlotMatcherConsentDto(saved.isConsented(), saved.getUpdatedAt());
+        String updatedAtIso = slotMatcherConsentRepository.upsertConsent(actor.getId(), consented);
+        Instant updatedAt = updatedAtIso != null ? Instant.parse(updatedAtIso) : Instant.now();
+        return new SlotMatcherConsentDto(consented, updatedAt);
     }
 
     @Transactional(readOnly = true)
@@ -123,7 +117,7 @@ public class SlotMatcherService {
         userBusySlotRepository.delete(slot);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SlotMatchResponseDto searchFreeSlots(SlotMatchRequestDto request, String actorEmail) {
         User actor = loadActor(actorEmail);
         Batch actorBatch = actor.getBatch();

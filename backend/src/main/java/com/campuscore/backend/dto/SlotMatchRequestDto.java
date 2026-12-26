@@ -91,10 +91,13 @@ public class SlotMatchRequestDto {
             if (token == JsonToken.VALUE_NULL) {
                 return null;
             }
+            String valueText = token != null && token.isScalarValue()
+                    ? p.getText()
+                    : String.valueOf(token);
             throw InvalidFormatException.from(
                     p,
                     "Minimum meeting duration must be a whole number of minutes between 15 and 1440.",
-                    p.getText(),
+                    valueText,
                     Integer.class
             );
         }

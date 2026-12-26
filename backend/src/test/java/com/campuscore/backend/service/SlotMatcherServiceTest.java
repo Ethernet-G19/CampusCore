@@ -3,10 +3,10 @@ package com.campuscore.backend.service;
 import com.campuscore.backend.dto.SlotMatchRequestDto;
 import com.campuscore.backend.dto.SlotMatchResponseDto;
 import com.campuscore.backend.dto.SlotMatcherConsentDto;
+import com.campuscore.backend.dto.SlotMatcherConsentRequestDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
 import com.campuscore.backend.entity.Faculty;
-import com.campuscore.backend.entity.SlotMatcherConsent;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.entity.UserBusySlot;
 import com.campuscore.backend.exception.CalendarValidationException;
@@ -692,24 +692,44 @@ class SlotMatcherServiceTest {
         SlotMatcherConsentDto initial = slotMatcherService.getMyConsent("member24@campuscore.edu");
         assertFalse(initial.consented());
 
-        SlotMatcherConsent stored = new SlotMatcherConsent();
-        stored.setUser(actor);
-        stored.setConsented(true);
-        stored.setUpdatedAt(Instant.now());
-        when(slotMatcherConsentRepository.save(any(SlotMatcherConsent.class)))
-                .thenAnswer(inv -> {
-                    SlotMatcherConsent c = inv.getArgument(0);
-                    c.setUpdatedAt(Instant.now());
-                    return c;
-                });
+        when(slotMatcherConsentRepository.upsertConsent(actor.getId(), true))
+                .thenReturn("2026-12-26T10:00:00.123456Z");
+        when(slotMatcherConsentRepository.upsertConsent(actor.getId(), false))
+                .thenReturn("2026-12-26T10:05:00.654321Z");
 
         SlotMatcherConsentDto optedIn = slotMatcherService.updateMyConsent(true, "member24@campuscore.edu");
         assertTrue(optedIn.consented());
+        assertEquals(Instant.parse("2026-12-26T10:00:00.123456Z"), optedIn.updatedAt());
 
-        when(slotMatcherConsentRepository.findByUserId(actor.getId()))
-                .thenReturn(Optional.of(stored));
         SlotMatcherConsentDto withdrawn = slotMatcherService.updateMyConsent(false, "member24@campuscore.edu");
         assertFalse(withdrawn.consented());
+        assertEquals(Instant.parse("2026-12-26T10:05:00.654321Z"), withdrawn.updatedAt());
+    }
+
+    @Test
+    void slotMatcherConsentRequestDto_rejectsMalformedNonBooleanValuesWithoutCoercion() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+
+        for (String badJson : List.of(
+                "{\"consented\":\"true\"}",
+                "{\"consented\":\"false\"}",
+                "{\"consented\":\"\"}",
+                "{\"consented\":1}",
+                "{\"consented\":0}",
+                "{\"consented\":[]}",
+                "{\"consented\":{}}"
+        )) {
+            assertThrows(InvalidFormatException.class,
+                    () -> mapper.readValue(badJson, SlotMatcherConsentRequestDto.class));
+        }
+
+        SlotMatcherConsentRequestDto trueReq = mapper.readValue(
+                "{\"consented\":true}", SlotMatcherConsentRequestDto.class);
+        assertTrue(trueReq.getConsented());
+
+        SlotMatcherConsentRequestDto falseReq = mapper.readValue(
+                "{\"consented\":false}", SlotMatcherConsentRequestDto.class);
+        assertFalse(falseReq.getConsented());
     }
 
     @Test

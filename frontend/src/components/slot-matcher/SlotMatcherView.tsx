@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   createMyBusySlot,
@@ -59,6 +59,7 @@ export default function SlotMatcherView() {
   const [searching, setSearching] = useState<boolean>(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [matchResult, setMatchResult] = useState<SlotMatchResponseDto | null>(null);
+  const searchSeqRef = useRef<number>(0);
 
   const loadMySlots = useCallback(async () => {
     setLoadingSlots(true);
@@ -82,10 +83,17 @@ export default function SlotMatcherView() {
     setSlotError(null);
     setSlotNotice(null);
     setSavingConsent(true);
+    // Invalidate any in-flight search so pre-change results cannot land after consent changes.
+    searchSeqRef.current += 1;
+    setSearching(false);
     const next = !consented;
     try {
       const updated = await updateSlotMatcherConsent(next);
+      searchSeqRef.current += 1;
       setConsented(updated.consented);
+      setMatchResult(null);
+      setSearchError(null);
+      setSearching(false);
       setSlotNotice(
         updated.consented
           ? 'You have opted in to batch slot matching.'
@@ -187,6 +195,7 @@ export default function SlotMatcherView() {
       return;
     }
 
+    const searchSeq = ++searchSeqRef.current;
     setSearching(true);
     try {
       const result = await searchFreeSlots({
@@ -195,8 +204,14 @@ export default function SlotMatcherView() {
         minDurationMinutes,
         zoneId: DEFAULT_ZONE,
       });
+      if (searchSeq !== searchSeqRef.current) {
+        return;
+      }
       setMatchResult(result);
     } catch (err) {
+      if (searchSeq !== searchSeqRef.current) {
+        return;
+      }
       setMatchResult(null);
       if (err instanceof ApiError) {
         setSearchError(err.message);
@@ -204,7 +219,9 @@ export default function SlotMatcherView() {
         setSearchError('Unable to compute free slots.');
       }
     } finally {
-      setSearching(false);
+      if (searchSeq === searchSeqRef.current) {
+        setSearching(false);
+      }
     }
   };
 

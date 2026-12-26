@@ -7,16 +7,20 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.MapsId;
 import jakarta.persistence.OneToOne;
+import jakarta.persistence.PostLoad;
+import jakarta.persistence.PostPersist;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "slot_matcher_consents")
-public class SlotMatcherConsent {
+public class SlotMatcherConsent implements Persistable<UUID> {
 
     @Id
     @Column(name = "user_id", nullable = false, updatable = false)
@@ -33,6 +37,9 @@ public class SlotMatcherConsent {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Transient
+    private boolean newEntity = true;
+
     public SlotMatcherConsent() {
     }
 
@@ -40,6 +47,22 @@ public class SlotMatcherConsent {
     @PreUpdate
     protected void touch() {
         this.updatedAt = Instant.now();
+    }
+
+    @PostLoad
+    @PostPersist
+    protected void markNotNew() {
+        this.newEntity = false;
+    }
+
+    @Override
+    public UUID getId() {
+        return userId;
+    }
+
+    @Override
+    public boolean isNew() {
+        return newEntity;
     }
 
     public UUID getUserId() {
