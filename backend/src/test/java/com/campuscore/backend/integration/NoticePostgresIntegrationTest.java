@@ -152,7 +152,7 @@ class NoticePostgresIntegrationTest {
     @Test
     void flywayAppliedThroughV10AndInstalledValidatedAudienceShapeConstraint() {
         assertEquals(SCHEMA, jdbc.queryForObject("SELECT current_schema()", String.class));
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "6.5", "7", "8", "10"), jdbc.queryForList(
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "6.5", "7", "8", "9", "10"), jdbc.queryForList(
                 "SELECT CASE WHEN success THEN version ELSE 'FAILED' END FROM flyway_schema_history WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank",
                 String.class));
         assertEquals(0, jdbc.queryForObject(

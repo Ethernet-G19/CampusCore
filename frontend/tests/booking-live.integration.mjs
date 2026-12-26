@@ -161,8 +161,8 @@ async function uiReview(actor, booking, verb) {
 try {
   await setup();
   browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
-  await check('DATABASE', 'Actual isolated PostgreSQL, exact history through V8 and validated exclusion constraint', async () => {
-    assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;'), '1,2,3,4,5,6,6.5,7,8');
+  await check('DATABASE', 'Actual isolated PostgreSQL, exact history through V9 and validated exclusion constraint', async () => {
+    assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;'), '1,2,3,4,5,6,6.5,7,8,9');
     assert.equal(sql('SELECT count(*) FROM flyway_schema_history WHERE NOT success;'), '0');
     assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conname='ex_facility_bookings_approved_overlap' AND contype='x' AND convalidated;"), '1');
     assert.equal(sql("SELECT count(*) FROM pg_extension WHERE extname='btree_gist';"), '1');

@@ -20,14 +20,14 @@ type Destination = { label: string; icon: string; href?: string };
 const workspace: Destination[] = [
   { label: 'Home', icon: 'home', href: '/dashboard' },
   { label: 'Noticeboard', icon: 'book', href: '/dashboard/notices' },
-  { label: 'Calendar', icon: 'calendar' },
+  { label: 'Calendar', icon: 'calendar', href: '/dashboard/calendar' },
 ];
 
 const utilities: Destination[] = [
   { label: 'Study Resources', icon: 'book' },
   { label: 'Lost & Found', icon: 'search' },
   { label: 'Facility Booking', icon: 'calendar', href: '/dashboard/bookings' },
-  { label: 'Free Slot Matcher', icon: 'clock' },
+  { label: 'Free Slot Matcher', icon: 'clock', href: '/dashboard/slot-matcher' },
 ];
 
 function NavigationGroup({
