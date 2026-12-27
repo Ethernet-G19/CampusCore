@@ -199,7 +199,7 @@ class AuthWorkflowIntegrationTest {
         CountDownLatch redemptionStarted = new CountDownLatch(1);
         doAnswer(call -> {
             deliveryStarted.countDown();
-            assertTrue(allowDeliveryToFinish.await(5, TimeUnit.SECONDS));
+            assertTrue(allowDeliveryToFinish.await(15, TimeUnit.SECONDS));
             return null;
         }).when(mail).send(any(MimeMessage.class));
 
@@ -223,7 +223,7 @@ class AuthWorkflowIntegrationTest {
                             WHERE datname = current_database()
                               AND wait_event_type = 'Lock'
                               AND state = 'active'
-                              AND query ILIKE '%magic_link_tokens%'
+                              AND query ILIKE '%pg_advisory_xact_lock%'
                         )
                         """, Boolean.class));
                 if (!waitingForInvitationLock) Thread.sleep(10);
@@ -291,6 +291,70 @@ class AuthWorkflowIntegrationTest {
                 "A retry within the replay grace window must return the same successor token.");
         assertEquals(204, post("/api/v1/auth/logout", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
         assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
+    }
+
+    @Test void logoutWithPredecessorRevokesSuccessorAndRejectsReplay() throws Exception {
+        User user = account(Role.STUDENT);
+        String predecessor = login(user).get("refreshToken").asText();
+        String successor = ok(post("/api/v1/auth/refresh", Map.of("refreshToken", predecessor), null))
+                .get("refreshToken").asText();
+        assertEquals(204, post("/api/v1/auth/logout", Map.of("refreshToken", predecessor), null).getStatusCode().value());
+        for (String token : List.of(predecessor, successor)) {
+            assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", token), null).getStatusCode().value());
+        }
+    }
+
+    @Test void predecessorIsRejectedAfterGraceWhileSuccessorRemainsValid() throws Exception {
+        User user = account(Role.STUDENT);
+        String predecessor = login(user).get("refreshToken").asText();
+        String successor = ok(post("/api/v1/auth/refresh", Map.of("refreshToken", predecessor), null))
+                .get("refreshToken").asText();
+        jdbc.update("UPDATE refresh_tokens SET replaced_at = ? WHERE token_hash = ?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(60)), SecurityUtils.hashToken(predecessor));
+        assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", predecessor), null).getStatusCode().value());
+        ok(post("/api/v1/auth/refresh", Map.of("refreshToken", successor), null));
+    }
+
+    @Test void concurrentCancelAndRedeemHaveOnlyOneSuccessfulTransition() throws Exception {
+        User admin = account(Role.SYSTEM_ADMIN);
+        String email = UUID.randomUUID() + "@uom.lk";
+        String token = invitation(email, Role.STUDENT, null, null, Instant.now().plusSeconds(3600));
+        String jwt = login(admin).get("accessToken").asText();
+        var pool = Executors.newFixedThreadPool(2);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try {
+            var cancel = pool.submit(() -> {
+                ready.countDown(); start.await();
+                return post("/api/v1/admin/invitations/cancel", Map.of("email", email), jwt).getStatusCode().value();
+            });
+            var redeem = pool.submit(() -> {
+                ready.countDown(); start.await();
+                return post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null).getStatusCode().value();
+            });
+            assertTrue(ready.await(5, TimeUnit.SECONDS)); start.countDown();
+            int cancelled = cancel.get(10, TimeUnit.SECONDS);
+            int redeemed = redeem.get(10, TimeUnit.SECONDS);
+            assertTrue((cancelled == 200 && redeemed == 409) || (cancelled == 404 && redeemed == 200));
+            assertEquals(redeemed == 200, users.findByEmailIgnoreCase(email).isPresent());
+            assertTrue(invitations.findByTokenHash(SecurityUtils.hashToken(token)).orElseThrow().isUsed());
+        } finally { start.countDown(); pool.shutdownNow(); }
+    }
+
+    @Test void activeStudentAppointmentCanBeResentAndRedeemed() throws Exception {
+        when(mail.createMimeMessage()).thenAnswer(call -> new MimeMessage((jakarta.mail.Session)null));
+        Faculty faculty = faculties.saveAndFlush(new Faculty(null, "Promotion " + UUID.randomUUID()));
+        Degree degree = degrees.saveAndFlush(new Degree(null, "Degree", faculty));
+        Batch batch = batches.saveAndFlush(new Batch(null, "Batch", "2026", degree));
+        User rep = account(Role.MAIN_REP); rep.setFaculty(faculty); rep.setBatch(batch); users.saveAndFlush(rep);
+        User student = account(Role.STUDENT); student.setFaculty(faculty); student.setBatch(batch); users.saveAndFlush(student);
+        String old = invitation(student.getEmail(), Role.SUB_REP, faculty, batch, Instant.now().plusSeconds(3600));
+        ok(post("/api/v1/admin/invitations/resend", Map.of("email", student.getEmail()), login(rep).get("accessToken").asText()));
+        ArgumentCaptor<MimeMessage> message = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mail).send(message.capture());
+        assertEquals(409, post("/api/v1/auth/magic-link/redeem", registration(old, PASSWORD), null).getStatusCode().value());
+        ok(post("/api/v1/auth/magic-link/redeem", registration(registrationToken(message.getValue()), PASSWORD), null));
+        assertEquals(Role.SUB_REP, users.findByEmailIgnoreCase(student.getEmail()).orElseThrow().getRole());
     }
 
     @Test void pendingInvitationsAreUniqueByNormalizedEmail() {

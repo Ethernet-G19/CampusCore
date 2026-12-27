@@ -426,6 +426,10 @@ try {
     await actor.page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
     const after = await actor.context.cookies(); const rotated = after.find((cookie) => cookie.name === 'campuscore_refresh');
     assert.ok(rotated && rotated.value !== refresh.value, 'Refresh cookie must rotate'); privateValues.add(rotated.value);
+    const replay = await fetch(`${api}/api/v1/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: refresh.value }) });
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).refreshToken, rotated.value);
+    await pause(31000);
     assert.equal((await fetch(`${api}/api/v1/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: refresh.value }) })).status, 401);
     await actor.context.clearCookies({ name: 'campuscore_token' });
     await actor.page.goto(`${origin}/dashboard/notices`); await actor.page.waitForURL('**/dashboard/notices');

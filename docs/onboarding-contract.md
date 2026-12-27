@@ -24,3 +24,21 @@ invitation results.
 The review's requested server-side roster behavior is exposed by Spring and passed
 through the Next.js proxy to the Workspace UI. Ordering is newest invitation/account
 first, then normalized email and account ID for stable page boundaries.
+
+## Compatibility and renewal
+
+`POST /api/v1/admin/magic-links/bulk` is an alias for the bulk invitation endpoint.
+`PATCH /api/v1/admin/users/{userId}/sub-rep` accepts `{"role":"SUB_REP"}`
+or `{"role":"STUDENT"}` and uses the same scope checks as the existing POST actions.
+The `/admin/users` redirect remains available.
+
+Every renewal calls Spring; Next.js never retains completed credentials. Spring serializes
+rotation and logout on the account lock and logout revokes all active refresh tokens for
+that account, including a successor when logout presents a predecessor. Access JWTs keep
+the configured lifetime. An already issued access JWT remains valid until its expiry;
+logout revokes renewal and clears browser cookies.
+
+Invitation issuance, resend, cancellation and redemption serialize by normalized email
+using a transaction-scoped PostgreSQL advisory lock. Bulk delivery has an independent
+transaction per recipient; delivery errors roll back that recipient's token insertion.
+Valid same-batch Student-to-Sub-Rep appointment resends remain supported.

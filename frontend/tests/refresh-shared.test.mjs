@@ -156,7 +156,7 @@ test('staggered navigation and API renewal reuse one rotated session; 403 never 
   const navigation = await navigationRoute.GET(new NextRequest('https://campus.test/auth/refresh?next=/dashboard/notices', { headers: { Cookie: cookie } }));
   await new Promise((resolve) => setTimeout(resolve, 10));
   const api = await apiRoute.POST(new NextRequest('https://campus.test/api/auth/refresh', { method: 'POST', headers: { Cookie: cookie } }));
-  assert.equal(backendCalls, 1, 'the staggered request still carries the old cookie and must reuse the completed rotation');
+  assert.equal(backendCalls, 2, 'each renewal must consult Spring so revocation is observed');
   assert.equal(navigation.status, 307);
   assert.equal(api.status, 200);
   assert.equal(navigation.cookies.get('campuscore_refresh').value, 'rotated-refresh-token');
@@ -171,4 +171,25 @@ test('staggered navigation and API renewal reuse one rotated session; 403 never 
   const forbidden = await requestWithRefresh('/api/secured', { method: 'GET' });
   assert.equal(forbidden.status, 403);
   assert.equal(refreshCalls, 0);
+});
+
+ test('completed renewal never masks subsequent backend revocation', async () => {
+  process.env.BACKEND_URL = 'http://refresh-backend.test:8080';
+  const key = randomBytes(64);
+  process.env.JWT_SECRET = key.toString('base64');
+  const route = modules()('src/app/api/auth/refresh/route.ts');
+  const accessToken = await new SignJWT({ role: 'ROLE_STUDENT' }).setProtectedHeader({ alg: 'HS512' })
+    .setSubject('student@uom.lk').setExpirationTime('5m').sign(key);
+  let revoked = false;
+  globalThis.fetch = async () => revoked ? Response.json({}, { status: 401 }) : Response.json({
+    accessToken, refreshToken: 'successor', refreshTokenExpiresAt: Math.floor(Date.now() / 1000) + 3600,
+  });
+  const request = () => new NextRequest('https://campus.test/api/auth/refresh', {
+    method: 'POST', headers: { Cookie: 'campuscore_refresh=predecessor' },
+  });
+  assert.equal((await route.POST(request())).status, 200);
+  revoked = true;
+  const denied = await route.POST(request());
+  assert.equal(denied.status, 401);
+  assert.equal(denied.cookies.get('campuscore_refresh').value, '');
 });

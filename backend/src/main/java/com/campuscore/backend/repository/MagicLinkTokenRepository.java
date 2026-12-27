@@ -19,6 +19,12 @@ import java.util.UUID;
 @Repository
 public interface MagicLinkTokenRepository extends JpaRepository<MagicLinkToken, UUID> {
 
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(lower(trim(:email)), 0))", nativeQuery = true)
+    int lockInvitationEmail(@Param("email") String email);
+
+    @Query("SELECT t.email FROM MagicLinkToken t WHERE t.tokenHash = :hash")
+    Optional<String> findEmailByTokenHash(@Param("hash") String hash);
+
     Optional<MagicLinkToken> findByTokenHash(String tokenHash);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

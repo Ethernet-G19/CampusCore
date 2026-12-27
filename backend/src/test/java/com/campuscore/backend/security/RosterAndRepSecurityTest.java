@@ -62,6 +62,7 @@ class RosterAndRepSecurityTest {
             UserDetailsServiceImpl.class, AdminController.class, CurrentSessionController.class,
             CurrentSessionService.class, RosterAndRepService.class, GlobalExceptionHandler.class})
     static class Config {
+        @Bean org.springframework.transaction.PlatformTransactionManager transactions() { return mock(org.springframework.transaction.PlatformTransactionManager.class); }
         @Bean UserRepository users() { return mock(UserRepository.class); }
         @Bean MagicLinkTokenRepository tokens() { return mock(MagicLinkTokenRepository.class); }
         @Bean FacultyRepository faculties() { return mock(FacultyRepository.class); }

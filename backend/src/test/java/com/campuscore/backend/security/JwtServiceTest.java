@@ -79,23 +79,17 @@ class JwtServiceTest {
     }
 
     @Test
-    @DisplayName("Configured expiration below fifteen minutes is clamped")
-    void generateToken_ClampsShortExpirationToFifteenMinutes() {
-        ReflectionTestUtils.setField(jwtService, "jwtExpiration", 60_000L);
-        String token = jwtService.generateToken(testUser);
-
-        java.util.Date issuedAt = jwtService.extractClaim(token, io.jsonwebtoken.Claims::getIssuedAt);
-        java.util.Date expiresAt = jwtService.extractClaim(token, io.jsonwebtoken.Claims::getExpiration);
-        assertTrue(expiresAt.getTime() - issuedAt.getTime() >= 899_000L);
-    }
-
-    @Test
-    @DisplayName("Negative configured expiration is clamped and token remains valid")
-    void isTokenValid_NegativeExpiration_ShouldBeClamped() {
+    @DisplayName("Expired token should be invalid")
+    void isTokenValid_ExpiredToken_ShouldReturnFalse() {
+        // Set expiration to negative value so it is already expired
         ReflectionTestUtils.setField(jwtService, "jwtExpiration", -1000L);
-        String token = jwtService.generateToken(testUser);
+        String expiredToken = jwtService.generateToken(testUser);
+
+        // Reset to normal expiration for validation check
         ReflectionTestUtils.setField(jwtService, "jwtExpiration", expirationMs);
-        assertTrue(jwtService.isTokenValid(token, testUser));
+
+        // JJWT parses expired claims throwing ExpiredJwtException when validating
+        assertThrows(Exception.class, () -> jwtService.isTokenValid(expiredToken, testUser));
     }
 }
 

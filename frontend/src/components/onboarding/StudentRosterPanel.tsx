@@ -130,12 +130,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
         action === 'promote'
           ? await promoteToSubRep(member.userId)
           : await demoteFromSubRep(member.userId);
-      setRosterPage((prev) => ({
-        ...prev,
-        items: prev.items.map((item) =>
-          item.userId === updated.userId ? { ...item, role: updated.role } : item
-        ),
-      }));
+      await loadRoster();
       setActionMessage(
         `${updated.firstName} ${updated.lastName} is now ${ROLE_LABELS[updated.role]}.`
       );

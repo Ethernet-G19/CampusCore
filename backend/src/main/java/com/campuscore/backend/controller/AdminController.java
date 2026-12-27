@@ -63,7 +63,7 @@ public class AdminController {
         return invitationSent(request);
     }
 
-    @PostMapping("/invite-students/bulk")
+    @PostMapping({"/invite-students/bulk", "/magic-links/bulk"})
     @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
     public ResponseEntity<BulkInviteStudentsResponse> bulkInviteStudents(
             @Valid @RequestBody BulkInviteStudentsRequest request,
@@ -100,9 +100,28 @@ public class AdminController {
             @RequestParam(defaultValue = "") String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
+            @RequestParam org.springframework.util.MultiValueMap<String, String> parameters,
             Principal actor) {
+        if (parameters.values().stream().anyMatch(values -> values.size() != 1)) {
+            throw new com.campuscore.backend.exception.RosterValidationException("Repeated roster parameters are not allowed.");
+        }
         return ResponseEntity.ok(rosterAndRepService.getRoster(
                 facultyId, degreeId, batchId, status, role, search, page, size, actor.getName()));
+    }
+
+    public record SubRepUpdate(Role role) {}
+
+    @PatchMapping("/users/{userId}/sub-rep")
+    @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
+    public ResponseEntity<SubRepStatusResponseDto> updateSubRep(
+            @PathVariable UUID userId, @RequestBody SubRepUpdate request, Principal actor) {
+        if (request.role() == Role.SUB_REP) {
+            return ResponseEntity.ok(rosterAndRepService.promoteToSubRep(userId, actor.getName()));
+        }
+        if (request.role() == Role.STUDENT) {
+            return ResponseEntity.ok(rosterAndRepService.demoteFromSubRep(userId, actor.getName()));
+        }
+        throw new com.campuscore.backend.exception.RosterValidationException("Role must be STUDENT or SUB_REP.");
     }
 
     @PostMapping("/users/{userId}/promote-sub-rep")

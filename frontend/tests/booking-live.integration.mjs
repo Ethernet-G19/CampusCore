@@ -282,7 +282,14 @@ try {
     assert.ok(current.some((c) => c.name === 'campuscore_token' && c.httpOnly && c.secure));
     assert.ok(current.find((c) => c.name === 'campuscore_refresh').value !== oldRefresh, 'Refresh token must rotate');
     const replay = await requestFactory.newContext();
-    try { assert.equal((await replay.post(origin + '/api/auth/refresh', { headers: { Cookie: `campuscore_refresh=${oldRefresh}` } })).status(), 401); }
+    try {
+      const renewed = await replay.post(origin + '/api/auth/refresh', { headers: { Cookie: `campuscore_refresh=${oldRefresh}` } });
+      assert.equal(renewed.status(), 200);
+      const successor = current.find(c => c.name === 'campuscore_refresh').value;
+      assert.ok(renewed.headers()['set-cookie'].includes('campuscore_refresh=' + successor));
+      await pause(31000);
+      assert.equal((await replay.post(origin + '/api/auth/refresh', { headers: { Cookie: `campuscore_refresh=${oldRefresh}` } })).status(), 401);
+    }
     finally { await replay.dispose(); }
   });
   await check('REVIEW_NAME_PRIVACY', 'Authorized queue provides name only; personal responses omit it', async () => {

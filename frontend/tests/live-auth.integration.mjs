@@ -45,9 +45,12 @@ try {
   assert.equal(renewed.status, 307);
   const rotatedCookies = pairs(renewed); assert.notEqual(rotatedCookies, sessionCookies);
   assert.equal((await call('/admin/academic', null, rotatedCookies)).status, 200);
-  assert.equal((await call('/api/auth/refresh', {}, refreshCookie)).status, 401);
+  const replay = await call('/api/auth/refresh', {}, refreshCookie);
+  assert.equal(replay.status, 200);
+  assert.equal(pairs(replay).split('; ').find(cookie => cookie.startsWith('campuscore_refresh=')), rotatedCookies.split('; ').find(cookie => cookie.startsWith('campuscore_refresh=')));
   const logout = await call('/api/auth/logout', {}, rotatedCookies); assert.equal(logout.status, 200);
   assert.equal((await call('/api/auth/refresh', {}, rotatedCookies)).status, 401);
+  assert.equal((await call('/api/auth/refresh', {}, refreshCookie)).status, 401);
   const invitation = await call('/register?token=' + encodeURIComponent(fixture.invitation));
   assert.equal(new URL(invitation.headers.get('location'), origin).search, '');
   assert.equal(invitation.headers.get('referrer-policy'), 'no-referrer');

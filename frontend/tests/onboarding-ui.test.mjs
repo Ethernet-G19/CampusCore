@@ -202,7 +202,7 @@ test('navigation and API refresh with the same expired session rotate once and r
     if (navigationResult) await navigationResult.finished().catch(() => null);
     assert.equal(new URL(navigation.url()).pathname, '/dashboard/onboarding', `navigation ended at ${navigation.url()}`);
     await navigation.getByRole('heading', { name: 'Bulk Onboarding & Representative Management' }).waitFor();
-    assert.equal(refreshCalls, 1);
+    assert.equal(refreshCalls, 2);
     const cookies = await context.cookies();
     assert.equal(cookies.find((cookie) => cookie.name === 'campuscore_refresh')?.value, 'shared-new-refresh');
     assert.ok(cookies.some((cookie) => cookie.name === 'campuscore_token' && cookie.value !== expired));

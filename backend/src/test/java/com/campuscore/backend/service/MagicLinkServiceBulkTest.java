@@ -179,7 +179,7 @@ class MagicLinkServiceBulkTest {
         assertEquals(1, response.failedCount());
         assertEquals(BulkInviteItemStatus.FAILED_DELIVERY, response.results().get(0).status());
         assertEquals(BulkInviteItemStatus.SENT, response.results().get(1).status());
-        verify(magicLinkTokenRepository, times(1)).delete(any(MagicLinkToken.class));
+        verify(magicLinkTokenRepository, never()).delete(any(MagicLinkToken.class));
     }
 
     @Test

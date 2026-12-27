@@ -11,6 +11,7 @@ import com.campuscore.backend.entity.MagicLinkToken;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.InvalidOperationException;
+import com.campuscore.backend.exception.RosterValidationException;
 import com.campuscore.backend.exception.ResourceNotFoundException;
 import com.campuscore.backend.repository.BatchRepository;
 import com.campuscore.backend.repository.DegreeRepository;
@@ -64,7 +65,7 @@ public class RosterAndRepService {
                                            Role roleFilter,
                                            String actorEmail) {
         RosterPageResponseDto page = getRoster(facultyId, degreeId, batchId, statusFilter,
-                roleFilter, null, 0, Integer.MAX_VALUE, actorEmail);
+                roleFilter, null, 0, 100, actorEmail);
         return page.items();
     }
 
@@ -79,13 +80,13 @@ public class RosterAndRepService {
                                            int size,
                                            String actorEmail) {
         if (page < 0) {
-            throw new IllegalArgumentException("Page must be non-negative.");
+            throw new RosterValidationException("Page must be non-negative.");
         }
-        if (size < 1 || (size > 100 && size != Integer.MAX_VALUE)) {
-            throw new IllegalArgumentException("Size must be between 1 and 100.");
+        if (size < 1 || size > 100) {
+            throw new RosterValidationException("Size must be between 1 and 100.");
         }
         if (search != null && search.trim().length() > MAX_ROSTER_SEARCH_LENGTH) {
-            throw new IllegalArgumentException("Search must not exceed 200 characters.");
+            throw new RosterValidationException("Search must not exceed 200 characters.");
         }
         User actor = loadActor(actorEmail);
         requireManagerRole(actor);

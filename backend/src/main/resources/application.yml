@@ -63,3 +63,7 @@ application:
   storage:
     directory: ${STORAGE_DIRECTORY:${user.home}/.campuscore/storage}
     max-file-size-bytes: 10485760
+
+logging:
+  level:
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF

@@ -64,6 +64,26 @@ public class MagicLinkService {
     private final JavaMailSender mailSender;
     private final MagicLinkProperties magicLinkProperties;
     private final InvitationRateLimiter rateLimiter;
+    private org.springframework.transaction.support.TransactionTemplate invitationTransaction;
+
+    @Autowired
+    void configureTransactions(org.springframework.transaction.PlatformTransactionManager manager) {
+        invitationTransaction = new org.springframework.transaction.support.TransactionTemplate(manager);
+        invitationTransaction.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    private MagicLinkToken deliverBulkInvitation(String email, Faculty faculty, Batch batch) {
+        java.util.function.Supplier<MagicLinkToken> delivery = () -> {
+            magicLinkTokenRepository.lockInvitationEmail(email);
+            if (userRepository.existsByEmailIgnoreCase(email)) {
+                throw new DuplicateResourceException("Invitation eligibility changed.");
+            }
+            MagicLinkToken token = createToken(email, Role.STUDENT, faculty, batch);
+            sendOnboardingEmail(email, token.getRawToken(), Role.STUDENT);
+            return token;
+        };
+        return invitationTransaction == null ? delivery.get() : invitationTransaction.execute(status -> delivery.get());
+    }
 
     public MagicLinkService(MagicLinkTokenRepository magicLinkTokenRepository,
                             FacultyRepository facultyRepository,
@@ -163,12 +183,21 @@ public class MagicLinkService {
         User actor = loadActor(actorEmail);
         requireInvitationManager(actor);
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        magicLinkTokenRepository.lockInvitationEmail(normalizedEmail);
         Instant now = Instant.now();
         magicLinkTokenRepository.markExpiredInvitationsUsed(normalizedEmail, now);
         MagicLinkToken existing = findPendingInvitation(normalizedEmail, now);
         requireInvitationScope(actor, existing);
+        if (existing.isUsed() || !existing.getExpiresAt().isAfter(Instant.now())) {
+            throw new ResourceNotFoundException("No active pending invitation was found.");
+        }
         if (userRepository.findByEmailIgnoreCase(normalizedEmail)
-                .filter(User::isActivated).isPresent()) {
+                .filter(user -> user.isActivated() && !(existing.getAssignedRole() == Role.SUB_REP
+                        && user.getRole() == Role.STUDENT && user.getBatch() != null
+                        && existing.getBatch() != null
+                        && user.getBatch().getId().equals(existing.getBatch().getId())
+                        && user.getFaculty() != null && existing.getFaculty() != null
+                        && user.getFaculty().getId().equals(existing.getFaculty().getId()))).isPresent()) {
             // The locked invitation may have been redeemed before this resend acquired it.
             // Never mint a second redeemable link for an activated account.
             existing.setUsed(true);
@@ -188,9 +217,13 @@ public class MagicLinkService {
         User actor = loadActor(actorEmail);
         requireInvitationManager(actor);
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        magicLinkTokenRepository.lockInvitationEmail(normalizedEmail);
         Instant now = Instant.now();
         MagicLinkToken invitation = findPendingInvitation(normalizedEmail, now);
         requireInvitationScope(actor, invitation);
+        if (invitation.isUsed() || !invitation.getExpiresAt().isAfter(Instant.now())) {
+            throw new ResourceNotFoundException("No active pending invitation was found.");
+        }
 
         invitation.setUsed(true);
         magicLinkTokenRepository.save(invitation);
@@ -310,8 +343,7 @@ public class MagicLinkService {
 
             MagicLinkToken persistedToken = null;
             try {
-                persistedToken = createToken(normalizedEmail, Role.STUDENT, faculty, batch);
-                sendOnboardingEmail(normalizedEmail, persistedToken.getRawToken(), Role.STUDENT);
+                persistedToken = deliverBulkInvitation(normalizedEmail, faculty, batch);
                 sentCount++;
                 results.add(new BulkInviteResultItemDto(
                         rowNumber,
@@ -537,7 +569,16 @@ public class MagicLinkService {
     private MagicLinkToken createToken(String email, Role role, Faculty faculty, Batch batch) {
         String rawToken = UUID.randomUUID().toString();
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        magicLinkTokenRepository.lockInvitationEmail(normalizedEmail);
         Instant now = Instant.now();
+        userRepository.findByEmailIgnoreCase(normalizedEmail).ifPresent(user -> {
+            boolean promotion = role == Role.SUB_REP && user.getRole() == Role.STUDENT
+                    && user.getBatch() != null && batch != null && user.getBatch().getId().equals(batch.getId())
+                    && user.getFaculty() != null && faculty != null && user.getFaculty().getId().equals(faculty.getId());
+            if (user.isActivated() && !promotion) {
+                throw new DuplicateResourceException("Invitation eligibility changed.");
+            }
+        });
         magicLinkTokenRepository.markExpiredInvitationsUsed(normalizedEmail, now);
         if (magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(normalizedEmail, now)) {
             throw new DuplicateResourceException("An active pending invitation already exists for this email.");
@@ -602,7 +643,7 @@ public class MagicLinkService {
             helper.setText(htmlBody, true);
             mailSender.send(message);
         } catch (MessagingException e) {
-            throw new IllegalStateException("Failed to send onboarding email to: " + toEmail, e);
+            throw new IllegalStateException("Failed to send onboarding email.");
         }
     }
 }

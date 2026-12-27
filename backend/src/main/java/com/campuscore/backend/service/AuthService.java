@@ -48,6 +48,8 @@ public class AuthService {
     @Transactional
     public AuthTokenResponse redeemMagicLink(RedeemMagicLinkRequest request) {
         String tokenHash = SecurityUtils.hashToken(request.getToken());
+        magicLinkTokenRepository.findEmailByTokenHash(tokenHash)
+                .ifPresent(magicLinkTokenRepository::lockInvitationEmail);
         MagicLinkToken invitation = magicLinkTokenRepository.findForRedemptionByTokenHash(tokenHash)
                 .orElseThrow(() -> invalidInvitation());
 

@@ -63,6 +63,7 @@ class BulkOnboardingSecurityTest {
             UserDetailsServiceImpl.class, AdminController.class, MagicLinkService.class,
             GlobalExceptionHandler.class})
     static class Config {
+        @Bean org.springframework.transaction.PlatformTransactionManager transactions() { return mock(org.springframework.transaction.PlatformTransactionManager.class); }
         @Bean UserRepository users() { return mock(UserRepository.class); }
         @Bean FacultyRepository faculties() { return mock(FacultyRepository.class); }
         @Bean BatchRepository batches() { return mock(BatchRepository.class); }
