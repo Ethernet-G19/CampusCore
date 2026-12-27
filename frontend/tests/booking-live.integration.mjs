@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync, readdirSync, existsSync, chmodSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, chmodSync, mkdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -12,9 +12,11 @@ import { setTimeout as pause } from 'node:timers/promises';
 
 const statePath = process.env.T8B_LIVE_STATE_PATH;
 assert.ok(statePath, 'Explicit private T8B runtime state is required');
-const state = JSON.parse(readFileSync(statePath, 'utf8'));
-const runtime = path.dirname(statePath);
-assert.match(runtime, /^\/private\/tmp\/campuscore-t8b-live-[a-z0-9_]+$/);
+const stateFile = realpathSync(statePath);
+const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+const runtime = path.dirname(stateFile);
+assert.equal(path.dirname(runtime), realpathSync('/tmp'));
+assert.match(path.basename(runtime), /^campuscore-t8b-live-[a-z0-9_]+$/);
 assert.match(state.applicationDatabase, /^campuscore_t8b_live_[a-f0-9]{32}_test$/);
 assert.equal(readFileSync(path.join(state.data, 't8b-disposable-live-database'), 'utf8'), state.applicationDatabase);
 const require = createRequire(import.meta.url);
