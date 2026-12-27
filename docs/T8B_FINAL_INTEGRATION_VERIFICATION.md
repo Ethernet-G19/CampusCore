@@ -105,7 +105,7 @@ python3 backend/scripts/verify_t8b_fullstack.py workspace-browser --state "$STAT
 python3 backend/scripts/verify_t8b_fullstack.py stop --state "$STATE"
 ```
 
-For issue #52, the backend opt-ins are `IAM_INTEGRATION_TESTS`, `NOTICEBOARD_POSTGRES_TESTS` (also enables Polling), `LEDGER_POSTGRES_TESTS` and `T8B_POSTGRES_TESTS`, with their matching `*_TEST_DB_*` settings. Booking also requires `T8B_TEST_PGDATA` and the private cluster marker created by the helper. The helper provisions separate test databases and enables the real IAM browser workflow when both Playwright paths are set. CI should report skips separately. The full frontend inventory is `node --test tests/*.test.mjs` with Chromium installed. Separate live runners require the built Next frontend, the executable JAR and the isolated database cluster. The CI workflow in this merge is unchanged from main.
+For issue #52, the backend opt-ins are `IAM_INTEGRATION_TESTS`, `NOTICEBOARD_POSTGRES_TESTS` (also enables Polling), `LEDGER_POSTGRES_TESTS` and `T8B_POSTGRES_TESTS`, with their matching `*_TEST_DB_*` settings. Booking also requires `T8B_TEST_PGDATA` and the private cluster marker created by the helper. The helper provisions separate test databases and enables the real IAM browser workflow when both Playwright paths are set. CI reports skipped backend suites, requires the PostgreSQL Slot Matcher suite to run, and executes the frontend unit suite plus production Chromium suites for Noticeboard, Booking, Slot Matcher consent and onboarding session renewal. Separate cross-service runners remain available through the helper and use its disposable private cluster.
 
 ## Git handoff
 

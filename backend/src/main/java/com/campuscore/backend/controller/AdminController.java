@@ -6,6 +6,7 @@ import com.campuscore.backend.dto.BulkInviteStudentsRequest;
 import com.campuscore.backend.dto.BulkInviteStudentsResponse;
 import com.campuscore.backend.dto.PendingInvitationActionRequest;
 import com.campuscore.backend.dto.RosterMemberDto;
+import com.campuscore.backend.dto.RosterPageResponseDto;
 import com.campuscore.backend.dto.SubRepStatusResponseDto;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.service.MagicLinkService;
@@ -90,15 +91,18 @@ public class AdminController {
 
     @GetMapping("/roster")
     @PreAuthorize("hasAnyRole('SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP')")
-    public ResponseEntity<List<RosterMemberDto>> getRoster(
+    public ResponseEntity<RosterPageResponseDto> getRoster(
             @RequestParam(required = false) UUID facultyId,
             @RequestParam(required = false) UUID degreeId,
             @RequestParam(required = false) UUID batchId,
             @RequestParam(required = false) ActivationStatus status,
             @RequestParam(required = false) Role role,
+            @RequestParam(defaultValue = "") String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             Principal actor) {
         return ResponseEntity.ok(rosterAndRepService.getRoster(
-                facultyId, degreeId, batchId, status, role, actor.getName()));
+                facultyId, degreeId, batchId, status, role, search, page, size, actor.getName()));
     }
 
     @PostMapping("/users/{userId}/promote-sub-rep")

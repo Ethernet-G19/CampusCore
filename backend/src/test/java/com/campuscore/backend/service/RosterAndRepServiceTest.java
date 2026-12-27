@@ -91,6 +91,69 @@ class RosterAndRepServiceTest {
     }
 
     @Test
+    void rosterPagingSearchAndNoMatchUseScopedTotals() {
+        User mainRep = user(UUID.randomUUID(), ACTOR_EMAIL, Role.MAIN_REP, facultyA, batchA1, true);
+        User activeA = user(UUID.randomUUID(), "alpha@uom.lk", Role.STUDENT, facultyA, batchA1, true);
+        User activeB = user(UUID.randomUUID(), "beta@uom.lk", Role.STUDENT, facultyA, batchA1, true);
+        MagicLinkToken pending = pendingToken("gamma@uom.lk", Role.STUDENT, facultyA, batchA1);
+
+        when(userRepository.findWithOrganizationByEmailIgnoreCase(ACTOR_EMAIL)).thenReturn(Optional.of(mainRep));
+        when(userRepository.findWithOrganizationByBatch_IdAndRoleInOrderByCreatedAtDesc(eq(batchA1.getId()), anySet()))
+                .thenReturn(List.of(activeA, activeB));
+        when(magicLinkTokenRepository.findByBatch_IdAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq(batchA1.getId()), any(Instant.class))).thenReturn(List.of(pending));
+
+        var first = rosterAndRepService.getRoster(null, null, null, null, null, "uom", 0, 1, ACTOR_EMAIL);
+        assertEquals(3, first.totalElements());
+        assertEquals(3, first.totalPages());
+        assertEquals(1, first.items().size());
+        assertTrue(first.hasNext());
+
+        var last = rosterAndRepService.getRoster(null, null, null, null, null, "uom", 2, 1, ACTOR_EMAIL);
+        assertEquals(1, last.items().size());
+        assertEquals(2, last.page());
+        assertFalse(last.hasNext());
+        assertTrue(last.hasPrevious());
+
+        var noMatch = rosterAndRepService.getRoster(null, null, null, null, null,
+                "does-not-match", 0, 20, ACTOR_EMAIL);
+        assertEquals(0, noMatch.totalElements());
+        assertEquals(0, noMatch.items().size());
+        assertFalse(noMatch.hasNext());
+        assertEquals(0, noMatch.totalPages());
+        assertThrows(IllegalArgumentException.class, () ->
+                rosterAndRepService.getRoster(null, null, null, null, null, "x", 0, 101, ACTOR_EMAIL));
+        assertThrows(IllegalArgumentException.class, () ->
+                rosterAndRepService.getRoster(null, null, null, null, null, "x".repeat(201), 0, 20, ACTOR_EMAIL));
+    }
+
+    @Test
+    void mainRepSearchDoesNotExposeOtherBatchRowsOrTotals() {
+        User mainRep = user(UUID.randomUUID(), ACTOR_EMAIL, Role.MAIN_REP, facultyA, batchA1, true);
+        User inScope = user(UUID.randomUUID(), "private@uom.lk", Role.STUDENT, facultyA, batchA1, true);
+        when(userRepository.findWithOrganizationByEmailIgnoreCase(ACTOR_EMAIL)).thenReturn(Optional.of(mainRep));
+        when(userRepository.findWithOrganizationByBatch_IdAndRoleInOrderByCreatedAtDesc(eq(batchA1.getId()), anySet()))
+                .thenReturn(List.of(inScope));
+        when(magicLinkTokenRepository.findByBatch_IdAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq(batchA1.getId()), any(Instant.class))).thenReturn(List.of());
+
+        var scoped = rosterAndRepService.getRoster(null, null, null, null, null, "private", 0, 20, ACTOR_EMAIL);
+        assertEquals(1, scoped.totalElements());
+        assertEquals("private@uom.lk", scoped.items().getFirst().email());
+
+        var outOfScopeSearch = rosterAndRepService.getRoster(null, null, null, null, null,
+                "other-org-secret", 0, 20, ACTOR_EMAIL);
+        assertEquals(0, outOfScopeSearch.totalElements());
+        assertEquals(0, outOfScopeSearch.items().size());
+        verify(userRepository, times(2)).findWithOrganizationByBatch_IdAndRoleInOrderByCreatedAtDesc(
+                eq(batchA1.getId()), anySet());
+        verify(userRepository, never()).findWithOrganizationByBatch_IdAndRoleInOrderByCreatedAtDesc(
+                eq(batchA2.getId()), anySet());
+        verify(magicLinkTokenRepository, never()).findByBatch_IdAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq(batchA2.getId()), any(Instant.class));
+    }
+
+    @Test
     void mainRepCannotQueryOtherBatchOrOtherFacultyRoster() {
         User mainRep = user(UUID.randomUUID(), ACTOR_EMAIL, Role.MAIN_REP, facultyA, batchA1, true);
         when(userRepository.findWithOrganizationByEmailIgnoreCase(ACTOR_EMAIL)).thenReturn(Optional.of(mainRep));

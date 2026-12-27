@@ -195,6 +195,25 @@ class MagicLinkServiceTest {
     }
 
     @Test
+    void resendDoesNotIssueAnotherInvitationForAnActivatedAccount() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        MagicLinkToken pending = pendingInvitation("active@uom.lk", Role.STUDENT, faculty, batch);
+        User active = new User();
+        active.setEmail("active@uom.lk");
+        active.setActivated(true);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("active@uom.lk"), any())).thenReturn(Optional.of(pending));
+        when(userRepository.findByEmailIgnoreCase("active@uom.lk")).thenReturn(Optional.of(active));
+
+        assertThrows(com.campuscore.backend.exception.ResourceNotFoundException.class,
+                () -> magicLinkService.resendPendingInvitation("active@uom.lk", ACTOR_EMAIL));
+
+        assertTrue(pending.isUsed());
+        verify(magicLinkTokenRepository).save(pending);
+        verify(mailSender, never()).send(any(MimeMessage.class));
+    }
+
+    @Test
     void cancelInvalidatesScopedPendingInvitationWithoutSendingEmail() {
         authorize(Role.FACULTY_ADMIN, faculty, null);
         MagicLinkToken pending = pendingInvitation("pending@uom.lk", Role.STUDENT, faculty, batch);

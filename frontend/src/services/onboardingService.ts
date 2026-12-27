@@ -5,7 +5,7 @@ import {
   parseBulkInvitePayload,
   parseBulkInviteResponse,
   parseOnboardingContext,
-  parseRosterList,
+  parseRosterPage,
   parseSubRepStatusResponse,
 } from '@/lib/onboarding-contract';
 import type {
@@ -13,9 +13,10 @@ import type {
   BulkInviteResponse,
   OnboardingContext,
   RosterFilters,
-  RosterMember,
+  RosterPage,
   SubRepStatusResponse,
 } from '@/types/onboarding';
+import { ROSTER_DEFAULT_PAGE_SIZE } from '@/types/onboarding';
 
 async function sendProxyJson(url: string, options: RequestInit): Promise<unknown> {
   const headers = new Headers(options.headers);
@@ -59,17 +60,20 @@ export async function bulkInviteStudents(payload: BulkInvitePayload): Promise<Bu
   return parsed;
 }
 
-export async function getRoster(filters: RosterFilters = {}): Promise<RosterMember[]> {
+export async function getRoster(filters: RosterFilters = {}): Promise<RosterPage> {
   const params = new URLSearchParams();
   if (filters.facultyId) params.set('facultyId', filters.facultyId);
   if (filters.degreeId) params.set('degreeId', filters.degreeId);
   if (filters.batchId) params.set('batchId', filters.batchId);
   if (filters.status) params.set('status', filters.status);
   if (filters.role) params.set('role', filters.role);
+  params.set('page', String(filters.page ?? 0));
+  params.set('size', String(filters.size ?? ROSTER_DEFAULT_PAGE_SIZE));
+  params.set('search', filters.search?.trim() || '');
   const query = params.toString();
 
-  const data = await sendProxyJson(`/api/admin/roster${query ? `?${query}` : ''}`, { method: 'GET' });
-  const parsed = parseRosterList(data);
+  const data = await sendProxyJson(`/api/admin/roster?${query}`, { method: 'GET' });
+  const parsed = parseRosterPage(data);
   if (!parsed) throw new ApiError(502, 'Bad Gateway', 'Invalid roster response');
   return parsed;
 }

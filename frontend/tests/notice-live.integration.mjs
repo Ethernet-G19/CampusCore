@@ -227,9 +227,9 @@ try {
   await ready(`${origin}/dashboard/notices`, frontend, 307, () => frontendLog);
   console.log('PASS startup: production Next.js connected to the real local backend.');
 
-  await check('MIGRATIONS', 'Flyway complete schema (V1-V6.5 and later) and validated Noticeboard CHECK constraints', async () => {
+  await check('MIGRATIONS', 'Flyway complete schema through V11 and validated Noticeboard CHECK constraints', async () => {
     const versions = sql("SELECT version || ':' || success::text FROM public.flyway_schema_history ORDER BY installed_rank;").split(/\r?\n/);
-    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true', '6.5:true', '7:true', '8:true', '9:true']);
+    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true', '6.5:true', '7:true', '8:true', '9:true', '10:true', '11:true']);
     assert.ok(versions.every((v) => v.endsWith(':true')), `Failed migration found: ${versions.join(', ')}`);
     assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conrelid='public.notices'::regclass AND conname='ck_notice_audience_shape' AND convalidated;"), '1');
   });

@@ -175,7 +175,8 @@ class RosterAndRepSecurityTest {
         // Roster returns active & pending members scoped to batchA1
         mvc.perform(get("/api/v1/admin/roster").header("Authorization", mainRepBearer))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(3));
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.totalElements").value(3));
 
         // Cross-batch roster query is denied
         mvc.perform(get("/api/v1/admin/roster")

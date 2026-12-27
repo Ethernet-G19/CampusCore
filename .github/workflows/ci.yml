@@ -95,7 +95,7 @@ jobs:
 
       - name: Fail if the PostgreSQL tests were skipped
         run: |
-          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest LedgerPostgresIntegrationTest PollPostgresIntegrationTest FacilityBookingPostgresIntegrationTest PollConcurrencyPostgresIntegrationTest; do
+          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest LedgerPostgresIntegrationTest PollPostgresIntegrationTest FacilityBookingPostgresIntegrationTest PollConcurrencyPostgresIntegrationTest SlotMatcherPostgresIntegrationTest; do
             f=$(ls target/surefire-reports/TEST-*."$t".xml 2>/dev/null | head -n1)
             if [ -z "$f" ]; then echo "::error::No report for $t"; exit 1; fi
             tests=$(grep -o ' tests="[0-9]*"' "$f" | head -n1 | grep -o '[0-9]*')
@@ -142,40 +142,20 @@ jobs:
       - name: Install from the lockfile
         run: npm ci
 
+      - name: Install production Chromium for UI regressions
+        run: npx playwright install --with-deps chromium
+
       - name: Lint
         run: npm run lint
 
-     # Excluded on purpose (manual opt-in runners that need Playwright + a browser,
-      # which are not declared in package.json):
-      #   tests/notice-ui.test.mjs
-      #   tests/live-auth.integration.mjs
-      #   tests/notice-live.integration.mjs
-      #   tests/workspace-live.integration.mjs
-      #   tests/booking-ui.test.mjs
-      #   tests/booking-live.integration.mjs
-      #   tests/cross-module-live.integration.mjs
-      - name: Unit tests (browser/live runners excluded, see comment above)
-        run: >-
-          node --test
-          tests/auth.test.mjs
-          tests/batch-payload.test.mjs
-          tests/notice.test.mjs
-          tests/notice-batch-contract.test.mjs
-          tests/notice-context.test.mjs
-          tests/notice-delete-proxy.test.mjs
-          tests/notice-tabs.test.mjs
-          tests/poll-proxy.test.mjs
-          tests/refresh-shared.test.mjs
-          tests/workspace-shell.test.mjs
-          tests/booking.test.mjs
-          tests/booking-refresh-shared.test.mjs
-          tests/ledger-context.test.mjs
-          tests/ledger-dashboard-render.test.mjs
-          tests/ledger-proxy.test.mjs
-          tests/ledger-service.test.mjs
+      - name: Unit and component tests
+        run: npm test
 
       - name: Production build
         run: npm run build
+
+      - name: Production browser regressions (including Slot Matcher consent)
+        run: npm run test:ui
 
       - name: TypeScript check
         run: npx tsc --noEmit

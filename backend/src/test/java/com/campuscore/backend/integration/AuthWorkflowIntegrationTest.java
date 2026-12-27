@@ -18,6 +18,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -29,6 +30,11 @@ import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -71,6 +77,7 @@ class AuthWorkflowIntegrationTest {
     @Autowired BatchRepository batches;
     @Autowired MagicLinkTokenRepository invitations;
     @Autowired PasswordEncoder passwords;
+    @Autowired JdbcTemplate jdbc;
     @MockitoBean JavaMailSender mail;
 
     User account(Role role) {
@@ -132,6 +139,112 @@ class AuthWorkflowIntegrationTest {
                 .getStatusCode().value());
         ok(post("/api/v1/auth/magic-link/redeem", registration(newToken, PASSWORD), null));
         assertTrue(users.findByEmailIgnoreCase(email).orElseThrow().isActivated());
+    }
+
+    @Test void overlappingRedemptionHasOneSuccessAndLeavesTokenAndAccountUsedOnce() throws Exception {
+        User admin = account(Role.SYSTEM_ADMIN);
+        Faculty faculty = faculties.saveAndFlush(new Faculty(null, "Concurrent " + UUID.randomUUID()));
+        Degree degree = degrees.saveAndFlush(new Degree(null, "Degree", faculty));
+        Batch batch = batches.saveAndFlush(new Batch(null, "Batch", "2026", degree));
+        String email = UUID.randomUUID() + "@uom.lk";
+        String token = invitation(email, Role.STUDENT, faculty, batch, Instant.now().plusSeconds(3600));
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<ResponseEntity<String>> one = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null);
+            });
+            Future<ResponseEntity<String>> two = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                return post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null);
+            });
+            ready.await();
+            start.countDown();
+            int successes = 0;
+            int replays = 0;
+            for (Future<ResponseEntity<String>> future : List.of(one, two)) {
+                int status = future.get().getStatusCode().value();
+                if (status == 200) successes++;
+                if (status == 409) replays++;
+            }
+            assertEquals(1, successes);
+            assertEquals(1, replays);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        MagicLinkToken used = invitations.findByTokenHash(SecurityUtils.hashToken(token)).orElseThrow();
+        assertTrue(used.isUsed());
+        User activated = users.findByEmailIgnoreCase(email).orElseThrow();
+        assertTrue(activated.isActivated());
+        assertEquals(Role.STUDENT, activated.getRole());
+    }
+
+    @Test void overlappingResendAndRedemptionCannotLeaveActivatedAccountWithPendingInvitation() throws Exception {
+        when(mail.createMimeMessage()).thenAnswer(call -> new MimeMessage((jakarta.mail.Session)null));
+        User admin = account(Role.SYSTEM_ADMIN);
+        Faculty faculty = faculties.saveAndFlush(new Faculty(null, "Resend race " + UUID.randomUUID()));
+        Degree degree = degrees.saveAndFlush(new Degree(null, "Degree", faculty));
+        Batch batch = batches.saveAndFlush(new Batch(null, "Batch", "2026", degree));
+        String email = UUID.randomUUID() + "@uom.lk";
+        String token = invitation(email, Role.STUDENT, faculty, batch, Instant.now().plusSeconds(3600));
+
+        CountDownLatch deliveryStarted = new CountDownLatch(1);
+        CountDownLatch allowDeliveryToFinish = new CountDownLatch(1);
+        CountDownLatch redemptionStarted = new CountDownLatch(1);
+        doAnswer(call -> {
+            deliveryStarted.countDown();
+            assertTrue(allowDeliveryToFinish.await(5, TimeUnit.SECONDS));
+            return null;
+        }).when(mail).send(any(MimeMessage.class));
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            String adminJwt = login(admin).get("accessToken").asText();
+            Future<ResponseEntity<String>> resend = pool.submit(() ->
+                    post("/api/v1/admin/invitations/resend", Map.of("email", email), adminJwt));
+            assertTrue(deliveryStarted.await(5, TimeUnit.SECONDS));
+            Future<ResponseEntity<String>> redemption = pool.submit(() -> {
+                redemptionStarted.countDown();
+                return post("/api/v1/auth/magic-link/redeem", registration(token, PASSWORD), null);
+            });
+            assertTrue(redemptionStarted.await(5, TimeUnit.SECONDS));
+            boolean waitingForInvitationLock = false;
+            long lockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < lockDeadline && !waitingForInvitationLock) {
+                waitingForInvitationLock = Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM pg_stat_activity
+                            WHERE datname = current_database()
+                              AND wait_event_type = 'Lock'
+                              AND state = 'active'
+                              AND query ILIKE '%magic_link_tokens%'
+                        )
+                        """, Boolean.class));
+                if (!waitingForInvitationLock) Thread.sleep(10);
+            }
+            assertTrue(waitingForInvitationLock, "Redemption should be blocked on the resend-held invitation lock.");
+            allowDeliveryToFinish.countDown();
+
+            assertEquals(200, resend.get(5, TimeUnit.SECONDS).getStatusCode().value());
+            assertEquals(409, redemption.get(5, TimeUnit.SECONDS).getStatusCode().value());
+        } finally {
+            allowDeliveryToFinish.countDown();
+            pool.shutdownNow();
+        }
+
+        assertTrue(users.findByEmailIgnoreCase(email).isEmpty());
+        MagicLinkToken old = invitations.findByTokenHash(SecurityUtils.hashToken(token)).orElseThrow();
+        assertTrue(old.isUsed());
+        List<MagicLinkToken> active = invitations.findByIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(Instant.now())
+                .stream().filter(invite -> email.equalsIgnoreCase(invite.getEmail())).toList();
+        assertEquals(1, active.size());
+        assertNotEquals(old.getTokenHash(), active.getFirst().getTokenHash());
     }
 
     @Test void cancellingInvitationInvalidatesItsLink() throws Exception {

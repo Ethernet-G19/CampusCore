@@ -8,6 +8,7 @@ import com.campuscore.backend.dto.BulkInviteStudentsRequest;
 import com.campuscore.backend.dto.BulkInviteStudentsResponse;
 import com.campuscore.backend.dto.PendingInvitationActionRequest;
 import com.campuscore.backend.dto.RosterMemberDto;
+import com.campuscore.backend.dto.RosterPageResponseDto;
 import com.campuscore.backend.dto.SubRepStatusResponseDto;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.GlobalExceptionHandler;
@@ -203,12 +204,13 @@ class AdminControllerTest {
     void getRoster_Returns200() throws Exception {
         UUID facultyId = UUID.randomUUID();
         UUID batchId = UUID.randomUUID();
-        when(rosterAndRepService.getRoster(facultyId, null, batchId, ActivationStatus.ACTIVE, Role.STUDENT, FACULTY_ADMIN_EMAIL))
-                .thenReturn(List.of(new RosterMemberDto(
+        when(rosterAndRepService.getRoster(facultyId, null, batchId, ActivationStatus.ACTIVE, Role.STUDENT,
+                "", 0, 20, FACULTY_ADMIN_EMAIL))
+                .thenReturn(new RosterPageResponseDto(List.of(new RosterMemberDto(
                         UUID.randomUUID(), "s1@uom.lk", "Alice", "Perera", Role.STUDENT, ActivationStatus.ACTIVE,
                         facultyId, "Engineering", UUID.randomUUID(), "CSE", batchId, "Batch 24", "2024",
                         Instant.now(), null
-                )));
+                )), 0, 20, 1, 1, false, false));
 
         mockMvc.perform(get("/api/v1/admin/roster")
                         .principal(() -> FACULTY_ADMIN_EMAIL)
@@ -217,8 +219,9 @@ class AdminControllerTest {
                         .param("status", "ACTIVE")
                         .param("role", "STUDENT"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].email").value("s1@uom.lk"))
-                .andExpect(jsonPath("$[0].activationStatus").value("ACTIVE"));
+                .andExpect(jsonPath("$.items[0].email").value("s1@uom.lk"))
+                .andExpect(jsonPath("$.items[0].activationStatus").value("ACTIVE"))
+                .andExpect(jsonPath("$.totalElements").value(1));
     }
 
     @Test

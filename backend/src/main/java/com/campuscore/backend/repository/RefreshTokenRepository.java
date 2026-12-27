@@ -28,6 +28,13 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "user")
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    @org.springframework.data.jpa.repository.Lock(LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "user")
+    @org.springframework.data.jpa.repository.Query(
+            "SELECT t FROM RefreshToken t WHERE t.tokenHash = :tokenHash")
+    Optional<RefreshToken> findReplayForUpdateByTokenHash(
+            @org.springframework.data.repository.query.Param("tokenHash") String tokenHash);
+
     default Optional<RefreshToken> findByToken(String token) {
         return findByTokenHash(token);
     }

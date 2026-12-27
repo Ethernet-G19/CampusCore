@@ -5,13 +5,14 @@ import {
   isActivationStatus,
   isRosterFilterRole,
   isUuid,
-  parseRosterList,
+  parseRosterPage,
 } from '@/lib/onboarding-contract';
+import { ROSTER_DEFAULT_PAGE_SIZE, ROSTER_MAX_PAGE_SIZE, ROSTER_SEARCH_MAX_LENGTH } from '@/types/onboarding';
 
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_ROLES = ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP'] as const;
-const ALLOWED_PARAMS = new Set(['facultyId', 'degreeId', 'batchId', 'status', 'role']);
+const ALLOWED_PARAMS = new Set(['facultyId', 'degreeId', 'batchId', 'status', 'role', 'page', 'size', 'search']);
 
 export async function GET(request: NextRequest) {
   const auth = await requireVerifiedSession(request, 'Roster request failed');
@@ -44,8 +45,21 @@ export async function GET(request: NextRequest) {
     if (key === 'role' && !isRosterFilterRole(value)) {
       return jsonError(400, 'Bad Request', 'Invalid role filter');
     }
-    upstreamUrl.searchParams.set(key, value);
+    if (key === 'page' && (!/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value)))) {
+      return jsonError(400, 'Bad Request', 'Invalid roster page');
+    }
+    if (key === 'size' && (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))
+      || Number(value) > ROSTER_MAX_PAGE_SIZE)) {
+      return jsonError(400, 'Bad Request', 'Invalid roster page size');
+    }
+    if (key === 'search' && value.trim().length > ROSTER_SEARCH_MAX_LENGTH) {
+      return jsonError(400, 'Bad Request', 'Roster search is too long');
+    }
+    upstreamUrl.searchParams.set(key, key === 'search' ? value.trim() : value);
   }
+  if (!upstreamUrl.searchParams.has('page')) upstreamUrl.searchParams.set('page', '0');
+  if (!upstreamUrl.searchParams.has('size')) upstreamUrl.searchParams.set('size', String(ROSTER_DEFAULT_PAGE_SIZE));
+  if (!upstreamUrl.searchParams.has('search')) upstreamUrl.searchParams.set('search', '');
 
   try {
     const backend = await fetch(upstreamUrl.toString(), {
@@ -79,7 +93,7 @@ export async function GET(request: NextRequest) {
       return jsonError(502, 'Bad Gateway', 'Invalid roster service response');
     }
 
-    const parsed = parseRosterList(data);
+    const parsed = parseRosterPage(data);
     if (!parsed) {
       return jsonError(502, 'Bad Gateway', 'Invalid roster service response');
     }

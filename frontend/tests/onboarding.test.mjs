@@ -300,16 +300,20 @@ test('roster proxy validates query filters, blocks unauthorized roles, and strip
   assert.equal((await route.GET(makeReq(await credential('SUB_REP')))).status, 403);
   assert.equal((await route.GET(makeReq(await credential('MAIN_REP'), '?batchId=not-uuid'))).status, 400);
   assert.equal((await route.GET(makeReq(await credential('MAIN_REP'), '?unknown=1'))).status, 400);
+  for (const invalid of ['?page=-1', '?page=1.5', '?page=9007199254740992', '?size=0', '?size=101',
+    '?page=0&page=1', `?search=${'x'.repeat(201)}`]) {
+    assert.equal((await route.GET(makeReq(await credential('MAIN_REP'), invalid))).status, 400, invalid);
+  }
 
   const repToken = await credential('MAIN_REP');
   globalThis.fetch = async (url, options) => {
     assert.equal(
       url,
-      `http://onboarding-backend.test:8080/api/v1/admin/roster?batchId=${batchA.id}&status=PENDING`
+      `http://onboarding-backend.test:8080/api/v1/admin/roster?batchId=${batchA.id}&status=PENDING&page=2&size=10&search=pending%40uom.lk`
     );
     assert.equal(options.headers.Authorization, `Bearer ${repToken}`);
-    return Response.json([
-      {
+    return Response.json({
+      items: [{
         userId: null,
         email: 'pending@uom.lk',
         firstName: null,
@@ -326,15 +330,35 @@ test('roster proxy validates query filters, blocks unauthorized roles, and strip
         invitedAt: '2026-11-28T10:00:00Z',
         invitationExpiresAt: '2026-11-30T10:00:00Z',
         tokenHash: 'must-never-leak',
-      },
-    ]);
+      }],
+      page: 2,
+      size: 10,
+      totalElements: 21,
+      totalPages: 3,
+      hasNext: false,
+      hasPrevious: true,
+    });
   };
-  const res = await route.GET(makeReq(repToken, `?batchId=${batchA.id}&status=PENDING`));
+  const res = await route.GET(makeReq(repToken,
+    `?batchId=${batchA.id}&status=PENDING&page=2&size=10&search=pending%40uom.lk`));
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.length, 1);
-  assert.equal(body[0].activationStatus, 'PENDING');
-  assert.equal(body[0].tokenHash, undefined);
+  assert.equal(body.items.length, 1);
+  assert.equal(body.items[0].activationStatus, 'PENDING');
+  assert.equal(body.items[0].tokenHash, undefined);
+  assert.equal(body.page, 2);
+  assert.equal(body.totalPages, 3);
+  assert.equal(body.hasNext, false);
+
+  globalThis.fetch = async (url) => {
+    assert.equal(url, 'http://onboarding-backend.test:8080/api/v1/admin/roster?page=0&size=20&search=unknown');
+    return Response.json({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false });
+  };
+  const noMatches = await route.GET(makeReq(repToken, '?page=0&size=20&search=unknown'));
+  assert.equal(noMatches.status, 200);
+  assert.deepEqual(await noMatches.json(), {
+    items: [], page: 0, size: 20, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false,
+  });
 });
 
 test('sub-rep promotion/demotion proxy validates UUID, action, origin, and role RBAC', async () => {
@@ -384,6 +408,7 @@ test('onboardingService uses same-origin cookies, refreshes once on 401, and nev
   const service = modules()('src/services/onboardingService.ts');
   let refreshed = false;
   let rosterCalls = 0;
+  const noMatches = { items: [], page: 0, size: 20, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false };
 
   globalThis.fetch = async (url, options) => {
     assert.equal(options.credentials, 'same-origin');
@@ -392,13 +417,14 @@ test('onboardingService uses same-origin cookies, refreshes once on 401, and nev
       refreshed = true;
       return Response.json({ success: true });
     }
+    assert.equal(url, '/api/admin/roster?page=0&size=20&search=no+such+member');
     rosterCalls++;
     if (!refreshed) return Response.json({}, { status: 401 });
-    return Response.json([]);
+    return Response.json(noMatches);
   };
 
-  const list = await service.getRoster();
-  assert.deepEqual(list, []);
+  const list = await service.getRoster({ page: 0, size: 20, search: ' no such member ' });
+  assert.deepEqual(list, noMatches);
   assert.equal(refreshed, true);
   assert.equal(rosterCalls, 2);
 
@@ -412,4 +438,30 @@ test('onboardingService uses same-origin cookies, refreshes once on 401, and nev
   };
   await assert.rejects(service.promoteToSubRep(userId), { status: 403 });
   assert.equal(refreshCount, 0);
+});
+
+test('onboarding uses the Workspace shell and exposes /admin/users as a role-gated alias', () => {
+  const onboarding = readFileSync(path.resolve('src/components/onboarding/OnboardingWorkspace.tsx'), 'utf8');
+  const page = readFileSync(path.resolve('src/app/dashboard/onboarding/page.tsx'), 'utf8');
+  const alias = readFileSync(path.resolve('src/app/admin/users/page.tsx'), 'utf8');
+  const middleware = readFileSync(path.resolve('src/middleware.ts'), 'utf8');
+  assert.equal(onboarding.includes('Standalone navigation shell'), false);
+  assert.equal(onboarding.includes('<aside'), false);
+  assert.equal(onboarding.includes('<main'), false);
+  assert.equal(page.includes('OnboardingWorkspace'), true);
+  assert.equal(alias.includes("redirect('/dashboard/onboarding')"), true);
+  assert.equal(middleware.includes("request.nextUrl.pathname === '/admin/users'"), true);
+  assert.equal(middleware.includes("['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP']"), true);
+});
+
+test('roster ignores stale responses and onboarding content has responsive 320/375/1440-safe layouts', () => {
+  const roster = readFileSync(path.resolve('src/components/onboarding/StudentRosterPanel.tsx'), 'utf8');
+  const workspace = readFileSync(path.resolve('src/components/onboarding/OnboardingWorkspace.tsx'), 'utf8');
+  assert.equal(roster.includes('const requestId = ++latestRequest.current'), true);
+  assert.equal(roster.includes('requestId === latestRequest.current'), true);
+  assert.equal(roster.includes('aria-label="Search roster"'), true);
+  assert.equal(roster.includes('sm:grid-cols-2'), true);
+  assert.equal(roster.includes('lg:grid-cols-5'), true);
+  assert.equal(workspace.includes('sm:text-4xl'), true);
+  assert.equal(workspace.includes('max-w-7xl'), true);
 });

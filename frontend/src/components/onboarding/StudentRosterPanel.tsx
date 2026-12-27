@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/services/api';
 import {
   cancelPendingInvitation,
@@ -15,7 +15,9 @@ import type {
   OnboardingContext,
   RosterFilters,
   RosterMember,
+  RosterPage,
 } from '@/types/onboarding';
+import { ROSTER_DEFAULT_PAGE_SIZE, ROSTER_SEARCH_MAX_LENGTH } from '@/types/onboarding';
 
 interface StudentRosterPanelProps {
   context: OnboardingContext;
@@ -31,7 +33,12 @@ const ROLE_LABELS: Record<RosterMember['role'], string> = {
 };
 
 export default function StudentRosterPanel({ context, refreshSignal }: StudentRosterPanelProps) {
-  const [members, setMembers] = useState<RosterMember[]>([]);
+  const latestRequest = useRef(0);
+  const [rosterPage, setRosterPage] = useState<RosterPage>({
+    items: [], page: 0, size: ROSTER_DEFAULT_PAGE_SIZE, totalElements: 0, totalPages: 0,
+    hasNext: false, hasPrevious: false,
+  });
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
@@ -65,51 +72,53 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
     );
   }, [context.batches, degreeFilter, degreeOptions]);
 
+  const rosterFilters = useMemo(() => {
+    const filters: RosterFilters = {
+      page,
+      size: ROSTER_DEFAULT_PAGE_SIZE,
+      search: searchQuery.trim(),
+    };
+    if (context.role === 'SYSTEM_ADMIN' && facultyFilter !== 'ALL') {
+      filters.facultyId = facultyFilter;
+    }
+    if (context.role !== 'MAIN_REP' && degreeFilter !== 'ALL') {
+      filters.degreeId = degreeFilter;
+    }
+    if (batchFilter !== 'ALL') filters.batchId = batchFilter;
+    if (statusFilter !== 'ALL') filters.status = statusFilter;
+    if (roleFilter !== 'ALL') filters.role = roleFilter;
+    return filters;
+  }, [batchFilter, context.role, degreeFilter, facultyFilter, page, roleFilter, searchQuery, statusFilter]);
+  const queryKey = JSON.stringify(rosterFilters);
+  const latestQueryKey = useRef(queryKey);
+  latestQueryKey.current = queryKey;
+
   const loadRoster = useCallback(async () => {
+    const requestId = ++latestRequest.current;
+    const requestedQueryKey = queryKey;
     setLoading(true);
     setError('');
     try {
-      const filters: RosterFilters = {};
-      if (context.role === 'SYSTEM_ADMIN' && facultyFilter !== 'ALL') {
-        filters.facultyId = facultyFilter;
+      const result = await getRoster(rosterFilters);
+      if (requestId === latestRequest.current && requestedQueryKey === latestQueryKey.current) {
+        if (result.totalPages > 0 && rosterFilters.page! >= result.totalPages) {
+          setPage(result.totalPages - 1);
+        } else {
+          setRosterPage(result);
+        }
       }
-      if (context.role !== 'MAIN_REP' && degreeFilter !== 'ALL') {
-        filters.degreeId = degreeFilter;
-      }
-      if (batchFilter !== 'ALL') {
-        filters.batchId = batchFilter;
-      }
-      if (statusFilter !== 'ALL') {
-        filters.status = statusFilter;
-      }
-      if (roleFilter !== 'ALL') {
-        filters.role = roleFilter;
-      }
-      const list = await getRoster(filters);
-      setMembers(list);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load student roster.');
+      if (requestId === latestRequest.current && requestedQueryKey === latestQueryKey.current) {
+        setError(err instanceof ApiError ? err.message : 'Unable to load student roster.');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current && requestedQueryKey === latestQueryKey.current) setLoading(false);
     }
-  }, [batchFilter, context.role, degreeFilter, facultyFilter, roleFilter, statusFilter]);
+  }, [queryKey, rosterFilters]);
 
   useEffect(() => {
     loadRoster();
   }, [loadRoster, refreshSignal]);
-
-  const visibleMembers = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return members;
-    return members.filter((member) => {
-      const fullName = `${member.firstName || ''} ${member.lastName || ''}`.trim().toLowerCase();
-      return (
-        member.email.toLowerCase().includes(query) ||
-        fullName.includes(query) ||
-        (member.batchName || '').toLowerCase().includes(query)
-      );
-    });
-  }, [members, searchQuery]);
 
   async function handleRoleChange(member: RosterMember, action: 'promote' | 'demote') {
     if (!member.userId) return;
@@ -121,11 +130,12 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
         action === 'promote'
           ? await promoteToSubRep(member.userId)
           : await demoteFromSubRep(member.userId);
-      setMembers((prev) =>
-        prev.map((item) =>
+      setRosterPage((prev) => ({
+        ...prev,
+        items: prev.items.map((item) =>
           item.userId === updated.userId ? { ...item, role: updated.role } : item
-        )
-      );
+        ),
+      }));
       setActionMessage(
         `${updated.firstName} ${updated.lastName} is now ${ROLE_LABELS[updated.role]}.`
       );
@@ -156,8 +166,8 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
     }
   }
 
-  const activeCount = members.filter((m) => m.activationStatus === 'ACTIVE').length;
-  const pendingCount = members.filter((m) => m.activationStatus === 'PENDING').length;
+  const activeCount = rosterPage.items.filter((m) => m.activationStatus === 'ACTIVE').length;
+  const pendingCount = rosterPage.items.filter((m) => m.activationStatus === 'PENDING').length;
 
   return (
     <div className="space-y-5">
@@ -171,10 +181,10 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
           </div>
           <div className="flex items-center gap-2 text-xs font-semibold">
             <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
-              Active: {activeCount}
+              Active on page: {activeCount}
             </span>
             <span className="rounded-full bg-amber-50 px-3 py-1 text-amber-800">
-              Pending: {pendingCount}
+              Pending on page: {pendingCount}
             </span>
             <button
               type="button"
@@ -191,7 +201,8 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
           <input
             type="search"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            maxLength={ROSTER_SEARCH_MAX_LENGTH}
+            onChange={(e) => { setSearchQuery(e.target.value); setPage(0); }}
             placeholder="Search name or email..."
             aria-label="Search roster"
             className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#007E9B] focus:bg-white focus:outline-none lg:col-span-2"
@@ -205,6 +216,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
                 setFacultyFilter(e.target.value);
                 setDegreeFilter('ALL');
                 setBatchFilter('ALL');
+                setPage(0);
               }}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-[#007E9B] focus:bg-white focus:outline-none"
             >
@@ -224,6 +236,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
               onChange={(e) => {
                 setDegreeFilter(e.target.value);
                 setBatchFilter('ALL');
+                setPage(0);
               }}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-[#007E9B] focus:bg-white focus:outline-none"
             >
@@ -240,7 +253,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
             <select
               aria-label="Filter by batch"
               value={batchFilter}
-              onChange={(e) => setBatchFilter(e.target.value)}
+              onChange={(e) => { setBatchFilter(e.target.value); setPage(0); }}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-[#007E9B] focus:bg-white focus:outline-none"
             >
               <option value="ALL">All Batches</option>
@@ -255,7 +268,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
           <select
             aria-label="Filter by activation status"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ActivationStatus)}
+            onChange={(e) => { setStatusFilter(e.target.value as 'ALL' | ActivationStatus); setPage(0); }}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-[#007E9B] focus:bg-white focus:outline-none"
           >
             <option value="ALL">All Statuses</option>
@@ -266,9 +279,10 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
           <select
             aria-label="Filter by role"
             value={roleFilter}
-            onChange={(e) =>
-              setRoleFilter(e.target.value as 'ALL' | 'STUDENT' | 'SUB_REP' | 'MAIN_REP')
-            }
+            onChange={(e) => {
+              setRoleFilter(e.target.value as 'ALL' | 'STUDENT' | 'SUB_REP' | 'MAIN_REP');
+              setPage(0);
+            }}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-[#007E9B] focus:bg-white focus:outline-none"
           >
             <option value="ALL">All Roles</option>
@@ -308,14 +322,14 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
                     Loading batch roster...
                   </td>
                 </tr>
-              ) : visibleMembers.length === 0 ? (
+              ) : rosterPage.items.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-slate-500">
                     No matching student or representative records found in this scope.
                   </td>
                 </tr>
               ) : (
-                visibleMembers.map((member) => {
+                rosterPage.items.map((member) => {
                   const fullName =
                     member.firstName || member.lastName
                       ? `${member.firstName || ''} ${member.lastName || ''}`.trim()
@@ -442,6 +456,31 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
             </tbody>
           </table>
         </div>
+        <nav aria-label="Roster pages" className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+          <p role="status">
+            {rosterPage.totalPages === 0
+              ? 'No matching records'
+              : `Page ${rosterPage.page + 1} of ${rosterPage.totalPages} · ${rosterPage.totalElements} total`}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((current) => Math.max(0, current - 1))}
+              disabled={loading || !rosterPage.hasPrevious || page <= 0}
+              className="rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((current) => Math.min(rosterPage.totalPages - 1, current + 1))}
+              disabled={loading || !rosterPage.hasNext || page + 1 >= rosterPage.totalPages}
+              className="rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next
+            </button>
+          </div>
+        </nav>
       </div>
     </div>
   );

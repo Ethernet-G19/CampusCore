@@ -97,10 +97,27 @@ export interface OnboardingContext {
   batches: OnboardingBatch[];
 }
 
+export const ROSTER_DEFAULT_PAGE_SIZE = 20;
+export const ROSTER_MAX_PAGE_SIZE = 100;
+export const ROSTER_SEARCH_MAX_LENGTH = 200;
+
+export interface RosterPage {
+  items: RosterMember[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrevious: boolean;
+}
+
 export interface RosterFilters {
   facultyId?: string;
   degreeId?: string;
   batchId?: string;
   status?: ActivationStatus;
   role?: 'STUDENT' | 'SUB_REP' | 'MAIN_REP';
+  page?: number;
+  size?: number;
+  search?: string;
 }

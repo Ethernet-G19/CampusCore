@@ -29,11 +29,16 @@ import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -102,11 +107,15 @@ class MagicLinkServiceBulkTest {
         when(userRepository.existsByEmailIgnoreCase("registered@uom.lk")).thenReturn(true);
         when(userRepository.existsByEmailIgnoreCase("pending@uom.lk")).thenReturn(false);
         when(userRepository.existsByEmailIgnoreCase("bob@cse.uom.lk")).thenReturn(false);
+        lenient().when(userRepository.existsByEmailIgnoreCaseAndFaculty_IdAndBatch_Id(
+                eq("registered@uom.lk"), eq(faculty.getId()), eq(batch.getId()))).thenReturn(true);
 
         when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(eq("alice@uom.lk"), any()))
                 .thenReturn(false);
         when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(eq("pending@uom.lk"), any()))
                 .thenReturn(true);
+        lenient().when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndBatch_IdAndIsUsedFalseAndExpiresAtAfter(
+                eq("pending@uom.lk"), eq(batch.getId()), any())).thenReturn(true);
         when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(eq("bob@cse.uom.lk"), any()))
                 .thenReturn(false);
 
@@ -217,15 +226,60 @@ class MagicLinkServiceBulkTest {
         when(userRepository.existsByEmailIgnoreCase("race@uom.lk")).thenReturn(false);
         when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(
                 eq("race@uom.lk"), any())).thenReturn(false, false, true);
+        lenient().when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndBatch_IdAndIsUsedFalseAndExpiresAtAfter(
+                eq("race@uom.lk"), eq(batch.getId()), any())).thenReturn(true);
         when(magicLinkTokenRepository.save(any(MagicLinkToken.class)))
-                .thenThrow(new DataIntegrityViolationException("pending email unique index"));
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key for race@uom.lk token=synthetic-token-123"));
 
-        BulkInviteStudentsResponse response = magicLinkService.bulkInviteStudents(
-                bulkRequest(faculty.getId(), batch.getId(), List.of("race@uom.lk")), ACTOR_EMAIL);
+        Logger logger = (Logger) LoggerFactory.getLogger(MagicLinkService.class);
+        ListAppender<ILoggingEvent> captured = new ListAppender<>();
+        captured.start();
+        logger.addAppender(captured);
+        BulkInviteStudentsResponse response;
+        try {
+            response = magicLinkService.bulkInviteStudents(
+                    bulkRequest(faculty.getId(), batch.getId(), List.of("race@uom.lk")), ACTOR_EMAIL);
+        } finally {
+            logger.detachAppender(captured);
+            captured.stop();
+        }
 
         assertEquals(0, response.sentCount());
         assertEquals(1, response.skippedCount());
         assertEquals(BulkInviteItemStatus.SKIPPED_PENDING_INVITATION, response.results().get(0).status());
+        String diagnostics = captured.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .reduce("", (left, right) -> left + "\n" + right);
+        assertFalse(diagnostics.contains("race@uom.lk"));
+        assertFalse(diagnostics.contains("synthetic-token-123"));
+        verify(mailSender, never()).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void outOfScopeRegisteredOrPendingAccountIsRedacted() {
+        authorize(Role.MAIN_REP, faculty, batch);
+        when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
+        when(batchRepository.findWithOrganizationById(batch.getId())).thenReturn(Optional.of(batch));
+        when(userRepository.existsByEmailIgnoreCase("registered-other@uom.lk")).thenReturn(true);
+        when(userRepository.existsByEmailIgnoreCaseAndFaculty_IdAndBatch_Id(
+                eq("registered-other@uom.lk"), eq(faculty.getId()), eq(batch.getId()))).thenReturn(false);
+        when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(
+                eq("pending-other@uom.lk"), any())).thenReturn(true);
+        when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndBatch_IdAndIsUsedFalseAndExpiresAtAfter(
+                eq("pending-other@uom.lk"), eq(batch.getId()), any())).thenReturn(false);
+
+        BulkInviteStudentsResponse response = magicLinkService.bulkInviteStudents(
+                bulkRequest(faculty.getId(), batch.getId(),
+                        List.of("registered-other@uom.lk", "pending-other@uom.lk")),
+                ACTOR_EMAIL);
+
+        assertEquals(0, response.sentCount());
+        assertEquals(2, response.failedCount());
+        for (var item : response.results()) {
+            assertEquals(BulkInviteItemStatus.FAILED_DELIVERY, item.status());
+            assertFalse(item.message().toLowerCase(Locale.ROOT).contains("registered"));
+            assertFalse(item.message().toLowerCase(Locale.ROOT).contains("pending"));
+        }
         verify(mailSender, never()).send(any(MimeMessage.class));
     }
 

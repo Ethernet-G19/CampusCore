@@ -34,6 +34,12 @@ public class RefreshToken {
     @Column(name = "revoked", nullable = false)
     private boolean revoked = false;
 
+    @Column(name = "replaced_by_token_hash", length = 64)
+    private String replacedByTokenHash;
+
+    @Column(name = "replaced_at")
+    private Instant replacedAt;
+
     public RefreshToken() {
     }
 
@@ -67,6 +73,16 @@ public class RefreshToken {
     public boolean isRevoked() { return revoked; }
 
     public void setRevoked(boolean revoked) { this.revoked = revoked; }
+
+    public String getReplacedByTokenHash() { return replacedByTokenHash; }
+
+    public void setReplacedByTokenHash(String replacedByTokenHash) {
+        this.replacedByTokenHash = replacedByTokenHash;
+    }
+
+    public Instant getReplacedAt() { return replacedAt; }
+
+    public void setReplacedAt(Instant replacedAt) { this.replacedAt = replacedAt; }
 
     @Override
     public boolean equals(Object o) {

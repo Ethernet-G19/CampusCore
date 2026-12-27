@@ -98,7 +98,7 @@ async function openActor(key, width = 1440) {
   page.on('request', (req) => { if (req.resourceType() === 'fetch') assert.ok([origin, api].includes(new URL(req.url()).origin), 'Browser must contact only the isolated stack'); });
   page.on('response', (res) => { const url = new URL(res.url()); if (url.pathname.startsWith('/api/')) exchanges.push({ method: res.request().method(), path: url.pathname, status: res.status() }); });
   await page.goto(origin + '/auth/login');
-  await page.getByPlaceholder('email@university.edu').fill(actor.email); await page.locator('input[type=password]').fill(actor.password);
+  await page.getByPlaceholder('name@uom.lk').fill(actor.email); await page.locator('input[type=password]').fill(actor.password);
   const login = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/auth/login');
   await page.getByRole('button', { name: 'Sign In', exact: true }).click(); const response = await login;
   assert.equal(response.status(), 200, 'Actual browser login succeeds');
@@ -161,8 +161,8 @@ async function uiReview(actor, booking, verb) {
 try {
   await setup();
   browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
-  await check('DATABASE', 'Actual isolated PostgreSQL, exact history through V9 and validated exclusion constraint', async () => {
-    assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;'), '1,2,3,4,5,6,6.5,7,8,9');
+  await check('DATABASE', 'Actual isolated PostgreSQL, exact history through V11 and validated exclusion constraint', async () => {
+    assert.equal(sql('SELECT string_agg(version,\',\' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;'), '1,2,3,4,5,6,6.5,7,8,9,10,11');
     assert.equal(sql('SELECT count(*) FROM flyway_schema_history WHERE NOT success;'), '0');
     assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conname='ex_facility_bookings_approved_overlap' AND contype='x' AND convalidated;"), '1');
     assert.equal(sql("SELECT count(*) FROM pg_extension WHERE extname='btree_gist';"), '1');
@@ -170,7 +170,7 @@ try {
   });
   await check('LOGIN_INVALID', 'Incorrect browser login is rejected by real Spring', async () => {
     const context = await browser.newContext(); contexts.push(context); const page = await context.newPage();
-    await page.goto(origin + '/auth/login'); await page.getByPlaceholder('email@university.edu').fill(fixtures.actors.studentA.email);
+    await page.goto(origin + '/auth/login'); await page.getByPlaceholder('name@uom.lk').fill(fixtures.actors.studentA.email);
     await page.locator('input[type=password]').fill('intentionally-invalid-password');
     const response = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/auth/login');
     await page.getByRole('button', { name: 'Sign In', exact: true }).click(); assert.equal((await response).status(), 401);
@@ -334,7 +334,7 @@ try {
     await page.locator('input[type=password]').nth(0).fill(password); await page.locator('input[type=password]').nth(1).fill(password);
     await page.getByRole('button', { name: 'Activate Account', exact: true }).click(); await page.waitForURL('**/auth/login?activated=true');
     assert.ok(!(await context.cookies()).some((c) => c.name === 'campuscore_token'));
-    await page.getByPlaceholder('email@university.edu').fill(email); await page.locator('input[type=password]').fill(password);
+    await page.getByPlaceholder('name@uom.lk').fill(email); await page.locator('input[type=password]').fill(password);
     await page.getByRole('button', { name: 'Sign In', exact: true }).click(); await page.waitForURL('**/dashboard');
     assert.equal(sql(`SELECT count(*) FROM users WHERE email=${quote(email)} AND is_activated AND role='STUDENT';`), '1');
   });

@@ -105,8 +105,8 @@ class FacilityBookingPostgresIntegrationTest {
     }
 
     @Test
-    void freshMigrationInstallsThroughV10WithNamedExclusionConstraint() {
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "6.5", "7", "8", "9", "10"), jdbc.queryForList(
+    void freshMigrationInstallsThroughV11WithNamedExclusionConstraint() {
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "6.5", "7", "8", "9", "10", "11"), jdbc.queryForList(
                 "select case when success then version else 'FAILED' end from flyway_schema_history where version is not null or not success order by installed_rank", String.class));
         assertEquals(1, jdbc.queryForObject("select count(*) from pg_extension where extname='btree_gist'", Integer.class));
         assertEquals(1, jdbc.queryForObject("select count(*) from pg_constraint where conname='ex_facility_bookings_approved_overlap' and contype='x'", Integer.class));

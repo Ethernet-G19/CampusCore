@@ -12,7 +12,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { SignJWT, jwtVerify } from 'jose';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const key = randomBytes(64);
 const accounts = new Map();
 const facultyA = { id: randomUUID(), name: 'Faculty A' };

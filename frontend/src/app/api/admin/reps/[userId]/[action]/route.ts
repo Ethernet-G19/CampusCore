@@ -39,10 +39,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
   );
   if (roleError) return roleError;
 
-  const backendAction = action === 'promote' ? 'promote-sub-rep' : 'demote-sub-rep';
   try {
     const backend = await fetch(
-      `${BACKEND_URL.replace(/\/$/, '')}/api/v1/admin/users/${userId}/${backendAction}`,
+      `${BACKEND_URL.replace(/\/$/, '')}/api/v1/admin/users/${userId}/${action}-sub-rep`,
       {
         method: 'POST',
         cache: 'no-store',
@@ -50,6 +49,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         signal: AbortSignal.timeout(15000),
         headers: {
           Accept: 'application/json',
+          'Content-Type': 'application/json',
           Authorization: `Bearer ${auth.token}`,
         },
       }

@@ -2,6 +2,7 @@ package com.campuscore.backend.service;
 
 import com.campuscore.backend.dto.ActivationStatus;
 import com.campuscore.backend.dto.RosterMemberDto;
+import com.campuscore.backend.dto.RosterPageResponseDto;
 import com.campuscore.backend.dto.SubRepStatusResponseDto;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
@@ -28,12 +29,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.Comparator;
 
 @Service
 @Transactional
 public class RosterAndRepService {
 
     private static final Set<Role> ROSTER_ROLES = EnumSet.of(Role.STUDENT, Role.SUB_REP, Role.MAIN_REP);
+    private static final int MAX_ROSTER_SEARCH_LENGTH = 200;
 
     private final UserRepository userRepository;
     private final MagicLinkTokenRepository magicLinkTokenRepository;
@@ -60,6 +63,30 @@ public class RosterAndRepService {
                                            ActivationStatus statusFilter,
                                            Role roleFilter,
                                            String actorEmail) {
+        RosterPageResponseDto page = getRoster(facultyId, degreeId, batchId, statusFilter,
+                roleFilter, null, 0, Integer.MAX_VALUE, actorEmail);
+        return page.items();
+    }
+
+    @Transactional(readOnly = true)
+    public RosterPageResponseDto getRoster(UUID facultyId,
+                                           UUID degreeId,
+                                           UUID batchId,
+                                           ActivationStatus statusFilter,
+                                           Role roleFilter,
+                                           String search,
+                                           int page,
+                                           int size,
+                                           String actorEmail) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page must be non-negative.");
+        }
+        if (size < 1 || (size > 100 && size != Integer.MAX_VALUE)) {
+            throw new IllegalArgumentException("Size must be between 1 and 100.");
+        }
+        if (search != null && search.trim().length() > MAX_ROSTER_SEARCH_LENGTH) {
+            throw new IllegalArgumentException("Search must not exceed 200 characters.");
+        }
         User actor = loadActor(actorEmail);
         requireManagerRole(actor);
 
@@ -103,7 +130,26 @@ public class RosterAndRepService {
             }
         }
 
-        return List.copyOf(roster);
+        String normalizedSearch = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
+        if (!normalizedSearch.isEmpty()) {
+            roster.removeIf(member ->
+                    !matchesSearch(member, normalizedSearch));
+        }
+
+        roster.sort(Comparator
+                .comparing(RosterAndRepService::latestRosterInstant,
+                        Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(member -> normalizeEmail(member.email()))
+                .thenComparing(member -> member.userId() == null ? "" : member.userId().toString()));
+
+        long total = roster.size();
+        int totalPages = (int) ((total + size - 1L) / size);
+        long start = (long) page * size;
+        int from = (int) Math.min(start, roster.size());
+        int to = Math.min(from + size, roster.size());
+        List<RosterMemberDto> items = List.copyOf(roster.subList(from, to));
+        return new RosterPageResponseDto(items, page, size, total, totalPages,
+                to < total, page > 0);
     }
 
     public SubRepStatusResponseDto promoteToSubRep(UUID targetUserId, String actorEmail) {
@@ -361,6 +407,23 @@ public class RosterAndRepService {
 
     private String normalizeEmail(String email) {
         return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static Instant latestRosterInstant(RosterMemberDto member) {
+        return member.invitedAt();
+    }
+
+    private boolean matchesSearch(RosterMemberDto member, String search) {
+        return contains(member.email(), search)
+                || contains(member.firstName(), search)
+                || contains(member.lastName(), search)
+                || contains(member.facultyName(), search)
+                || contains(member.degreeName(), search)
+                || contains(member.batchName(), search);
+    }
+
+    private boolean contains(String value, String search) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(search);
     }
 
     private record ScopedFilter(UUID facultyId, UUID degreeId, UUID batchId) {

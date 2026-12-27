@@ -1,4 +1,4 @@
-import { ApiError } from './api';
+import { ApiError } from './apiError';
 
 // Compatible with T6's send/refreshOnce interface. All clients share one renewal.
 // Generation tracking also covers 401 responses that arrive after renewal completes.
@@ -34,6 +34,7 @@ export async function requestWithRefresh(
 ): Promise<Response> {
   const generation = coordinator().generation;
   const response = await sendRequest(url, options);
+  // Forbidden is an authorization result, not an expired session. It must never trigger renewal.
   if (response.status !== 401) return response;
   await refreshOnce(generation);
   // Retry only once after authentication recovery. Never retry a 403 or uncertain mutation.

@@ -31,6 +31,8 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -44,6 +46,7 @@ import java.util.regex.Pattern;
 
 @Service
 public class MagicLinkService {
+    private static final Logger log = LoggerFactory.getLogger(MagicLinkService.class);
 
     private static final long MAGIC_LINK_EXPIRY_HOURS = 48L;
     private static final int MAX_EMAIL_LENGTH = 255;
@@ -155,7 +158,7 @@ public class MagicLinkService {
         createAndSend(request.getEmail(), Role.STUDENT, faculty, batch);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ResourceNotFoundException.class)
     public void resendPendingInvitation(String email, String actorEmail) {
         User actor = loadActor(actorEmail);
         requireInvitationManager(actor);
@@ -164,6 +167,14 @@ public class MagicLinkService {
         magicLinkTokenRepository.markExpiredInvitationsUsed(normalizedEmail, now);
         MagicLinkToken existing = findPendingInvitation(normalizedEmail, now);
         requireInvitationScope(actor, existing);
+        if (userRepository.findByEmailIgnoreCase(normalizedEmail)
+                .filter(User::isActivated).isPresent()) {
+            // The locked invitation may have been redeemed before this resend acquired it.
+            // Never mint a second redeemable link for an activated account.
+            existing.setUsed(true);
+            magicLinkTokenRepository.save(existing);
+            throw new ResourceNotFoundException("No active pending invitation was found.");
+        }
 
         existing.setUsed(true);
         magicLinkTokenRepository.save(existing);
@@ -241,25 +252,48 @@ public class MagicLinkService {
                 continue;
             }
 
-            if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
-                skippedCount++;
-                results.add(new BulkInviteResultItemDto(
-                        rowNumber,
-                        normalizedEmail,
-                        BulkInviteItemStatus.SKIPPED_ALREADY_REGISTERED,
-                        "An account is already registered for this email."
-                ));
+            boolean globallyRegistered = userRepository.existsByEmailIgnoreCase(normalizedEmail);
+            if (globallyRegistered) {
+                if (accountIsInBulkScope(actor, faculty, batch, normalizedEmail)) {
+                    skippedCount++;
+                    results.add(new BulkInviteResultItemDto(
+                            rowNumber,
+                            normalizedEmail,
+                            BulkInviteItemStatus.SKIPPED_ALREADY_REGISTERED,
+                            "An account is already registered for this email."
+                    ));
+                } else {
+                    failedCount++;
+                    results.add(new BulkInviteResultItemDto(
+                            rowNumber,
+                            normalizedEmail,
+                            BulkInviteItemStatus.FAILED_DELIVERY,
+                            "The invitation could not be processed."
+                    ));
+                }
                 continue;
             }
 
-            if (magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(normalizedEmail, now)) {
-                skippedCount++;
-                results.add(new BulkInviteResultItemDto(
-                        rowNumber,
-                        normalizedEmail,
-                        BulkInviteItemStatus.SKIPPED_PENDING_INVITATION,
-                        "An active pending invitation already exists for this email."
-                ));
+            boolean globallyPending = magicLinkTokenRepository
+                    .existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(normalizedEmail, now);
+            if (globallyPending) {
+                if (pendingInvitationIsInBulkScope(actor, faculty, batch, normalizedEmail, now)) {
+                    skippedCount++;
+                    results.add(new BulkInviteResultItemDto(
+                            rowNumber,
+                            normalizedEmail,
+                            BulkInviteItemStatus.SKIPPED_PENDING_INVITATION,
+                            "An active pending invitation already exists for this email."
+                    ));
+                } else {
+                    failedCount++;
+                    results.add(new BulkInviteResultItemDto(
+                            rowNumber,
+                            normalizedEmail,
+                            BulkInviteItemStatus.FAILED_DELIVERY,
+                            "The invitation could not be processed."
+                    ));
+                }
                 continue;
             }
 
@@ -286,18 +320,31 @@ public class MagicLinkService {
                         "Onboarding invitation sent."
                 ));
             } catch (DuplicateResourceException | DataIntegrityViolationException ex) {
-                if (!magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(
-                        normalizedEmail, Instant.now())) {
+                log.warn("Bulk invitation concurrency conflict at row {}", rowNumber);
+                Instant conflictNow = Instant.now();
+                if (pendingInvitationIsInBulkScope(actor, faculty, batch, normalizedEmail, conflictNow)) {
+                    skippedCount++;
+                    results.add(new BulkInviteResultItemDto(
+                            rowNumber,
+                            normalizedEmail,
+                            BulkInviteItemStatus.SKIPPED_PENDING_INVITATION,
+                            "An active pending invitation already exists for this email."
+                    ));
+                } else if (magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(
+                        normalizedEmail, conflictNow)
+                        || userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+                    failedCount++;
+                    results.add(new BulkInviteResultItemDto(
+                            rowNumber,
+                            normalizedEmail,
+                            BulkInviteItemStatus.FAILED_DELIVERY,
+                            "The invitation could not be processed."
+                    ));
+                } else {
                     throw ex;
                 }
-                skippedCount++;
-                results.add(new BulkInviteResultItemDto(
-                        rowNumber,
-                        normalizedEmail,
-                        BulkInviteItemStatus.SKIPPED_PENDING_INVITATION,
-                        "An active pending invitation already exists for this email."
-                ));
             } catch (MailException | IllegalStateException ex) {
+                log.warn("Bulk invitation delivery failed at row {}", rowNumber);
                 if (persistedToken != null) {
                     magicLinkTokenRepository.delete(persistedToken);
                 }
@@ -327,6 +374,33 @@ public class MagicLinkService {
         if (role != Role.SYSTEM_ADMIN && role != Role.FACULTY_ADMIN && role != Role.MAIN_REP) {
             throw new AccessDeniedException("Your role cannot bulk-invite students.");
         }
+    }
+
+    private boolean accountIsInBulkScope(User actor, Faculty faculty, Batch batch, String email) {
+        if (actor.getRole() == Role.SYSTEM_ADMIN) {
+            return userRepository.existsByEmailIgnoreCase(email);
+        }
+        if (actor.getRole() == Role.MAIN_REP) {
+            return userRepository.existsByEmailIgnoreCaseAndFaculty_IdAndBatch_Id(
+                    email, faculty.getId(), batch.getId());
+        }
+        return userRepository.existsByEmailIgnoreCaseAndFaculty_Id(email, faculty.getId());
+    }
+
+    private boolean pendingInvitationIsInBulkScope(User actor, Faculty faculty, Batch batch,
+                                                   String email, Instant now) {
+        if (actor.getRole() == Role.SYSTEM_ADMIN) {
+            return magicLinkTokenRepository
+                    .existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(email, now);
+        }
+        if (actor.getRole() == Role.MAIN_REP) {
+            return magicLinkTokenRepository
+                    .existsByEmailIgnoreCaseAndBatch_IdAndIsUsedFalseAndExpiresAtAfter(
+                            email, batch.getId(), now);
+        }
+        return magicLinkTokenRepository
+                .existsByEmailIgnoreCaseAndFaculty_IdAndIsUsedFalseAndExpiresAtAfter(
+                        email, faculty.getId(), now);
     }
 
     private void requireInvitationManager(User actor) {

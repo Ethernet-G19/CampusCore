@@ -55,7 +55,7 @@ public class AuthService {
             throw invalidInvitation();
         }
 
-        User user = userRepository.findWithOrganizationByEmailIgnoreCase(invitation.getEmail())
+        User user = userRepository.findForRedemptionByEmailIgnoreCase(invitation.getEmail())
                 .map(existing -> activateOrPromote(existing, invitation, request.getPassword()))
                 .orElseGet(() -> createUser(request, invitation));
         user = userRepository.saveAndFlush(user);

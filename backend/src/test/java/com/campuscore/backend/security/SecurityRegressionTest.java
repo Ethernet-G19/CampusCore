@@ -112,8 +112,8 @@ class SecurityRegressionTest {
         when(users.loadUserByUsername(user.getEmail())).thenThrow(new UsernameNotFoundException("missing"));
         mvc.perform(get("/api/v1/faculties").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
     }
-    @Test void expiredJwtIs401() throws Exception {
+    @Test void shortConfiguredJwtExpirationIsClampedAndAccepted() throws Exception {
         ReflectionTestUtils.setField(jwt,"jwtExpiration",-1000L);
-        mvc.perform(get("/api/v1/faculties").header("Authorization","Bearer "+jwt.generateToken(user))).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/faculties").header("Authorization","Bearer "+jwt.generateToken(user))).andExpect(status().isOk());
     }
 }

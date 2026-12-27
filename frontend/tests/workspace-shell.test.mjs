@@ -9,7 +9,7 @@ const source = readFileSync('src/lib/workspace.ts', 'utf8');
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const module = { exports: {} };
 new Function('module', 'exports', output)(module, module.exports);
-const { workspaceRoleLabels, workspaceInitials, canAccessAcademicAdmin } = module.exports;
+const { workspaceRoleLabels, workspaceInitials, canAccessAcademicAdmin, canAccessOnboarding } = module.exports;
 
 test('all five CampusCore roles have distinct, accurate labels', () => {
   assert.deepEqual(Object.keys(workspaceRoleLabels).sort(),
@@ -22,6 +22,13 @@ test('academic administration links are restricted to System Admin', () => {
     assert.equal(canAccessAcademicAdmin(role), role === 'SYSTEM_ADMIN');
   }
   assert.equal(canAccessAcademicAdmin(undefined), false);
+});
+
+test('onboarding navigation is role-gated and permitted roles include system/faculty/main reps', () => {
+  for (const role of Object.keys(workspaceRoleLabels)) {
+    assert.equal(canAccessOnboarding(role), ['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP'].includes(role));
+  }
+  assert.equal(canAccessOnboarding(undefined), false);
 });
 
 test('initials come only from verified display names', () => {

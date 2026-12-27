@@ -9,6 +9,7 @@ import type {
   OnboardingDegree,
   OnboardingFaculty,
   Role,
+  RosterPage,
   RosterMember,
   SubRepStatusResponse,
 } from '@/types/onboarding';
@@ -171,6 +172,40 @@ export function parseRosterList(value: unknown): RosterMember[] | null {
     list.push(parsed);
   }
   return list;
+}
+
+export function parseRosterPage(value: unknown): RosterPage | null {
+  if (!isObject(value) || !Array.isArray(value.items)) return null;
+  if (
+    !Number.isSafeInteger(value.page) || (value.page as number) < 0 ||
+    !Number.isSafeInteger(value.size) || (value.size as number) < 1 || (value.size as number) > 100 ||
+    !Number.isSafeInteger(value.totalElements) || (value.totalElements as number) < 0 ||
+    !Number.isSafeInteger(value.totalPages) || (value.totalPages as number) < 0 ||
+    typeof value.hasNext !== 'boolean' || typeof value.hasPrevious !== 'boolean'
+  ) return null;
+
+  const items = parseRosterList(value.items);
+  const page = value.page as number;
+  const size = value.size as number;
+  const totalElements = value.totalElements as number;
+  const totalPages = value.totalPages as number;
+  if (
+    !items || items.length > size ||
+    totalPages !== Math.ceil(totalElements / size) ||
+    (totalPages === 0 ? page !== 0 || items.length !== 0 : page >= totalPages) ||
+    value.hasPrevious !== (page > 0) ||
+    value.hasNext !== (page + 1 < totalPages)
+  ) return null;
+
+  return {
+    items,
+    page,
+    size,
+    totalElements,
+    totalPages,
+    hasNext: value.hasNext,
+    hasPrevious: value.hasPrevious,
+  };
 }
 
 export function parseSubRepStatusResponse(value: unknown): SubRepStatusResponse | null {

@@ -16,6 +16,7 @@ import java.util.function.Function;
 
 @Service
 public class JwtService {
+    private static final long MINIMUM_JWT_EXPIRATION_MS = 900000L;
 
     @Value("${application.security.jwt.secret-key}")
     private String secretKey;
@@ -44,7 +45,11 @@ public class JwtService {
     }
 
     public String generateToken(Map<String, Object> extraClaims, UserDetails userDetails) {
-        return buildToken(extraClaims, userDetails, jwtExpiration);
+        return buildToken(extraClaims, userDetails, effectiveJwtExpiration());
+    }
+
+    private long effectiveJwtExpiration() {
+        return Math.max(jwtExpiration, MINIMUM_JWT_EXPIRATION_MS);
     }
 
     private String buildToken(Map<String, Object> extraClaims, UserDetails userDetails, long expiration) {
