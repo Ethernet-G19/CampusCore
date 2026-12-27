@@ -286,7 +286,9 @@ class AuthWorkflowIntegrationTest {
         String refresh = session.get("refreshToken").asText();
         JsonNode rotated = ok(post("/api/v1/auth/refresh", Map.of("refreshToken", refresh), null));
         assertNotEquals(refresh, rotated.get("refreshToken").asText());
-        assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", refresh), null).getStatusCode().value());
+        JsonNode replayed = ok(post("/api/v1/auth/refresh", Map.of("refreshToken", refresh), null));
+        assertEquals(rotated.get("refreshToken").asText(), replayed.get("refreshToken").asText(),
+                "A retry within the replay grace window must return the same successor token.");
         assertEquals(204, post("/api/v1/auth/logout", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
         assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", rotated.get("refreshToken").asText()), null).getStatusCode().value());
     }
