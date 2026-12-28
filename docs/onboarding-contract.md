@@ -33,8 +33,9 @@ or `{"role":"STUDENT"}` and uses the same scope checks as the existing POST acti
 The `/admin/users` redirect remains available.
 
 Every renewal calls Spring; Next.js never retains completed credentials. Spring serializes
-rotation and logout on the account lock and logout revokes all active refresh tokens for
-that account, including a successor when logout presents a predecessor. Access JWTs keep
+rotation and logout on the account lock. Logout revokes the presented refresh token's
+rotation chain, including its successor when logout presents a predecessor; independent
+login sessions remain renewable. Access JWTs keep
 the configured lifetime. An already issued access JWT remains valid until its expiry;
 logout revokes renewal and clears browser cookies.
 

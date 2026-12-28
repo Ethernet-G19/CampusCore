@@ -24,6 +24,7 @@ let alphaSeenResolve;
 let alphaSeen = new Promise((resolve) => { alphaSeenResolve = resolve; });
 let mutationGate;
 let promoted = false;
+let currentQueryReads = 0;
 const pageTwoMember = rosterItem('last@uom.lk', 'Last');
 
 const listen = (server) => new Promise((resolve, reject) => {
@@ -74,6 +75,12 @@ before(async () => {
       if (url.pathname === '/api/v1/batches') return reply(200, [{ id: batchId, name: 'Batch 26', year: '2026', degreeId, degreeName: 'Computing' }]);
       if (url.pathname === '/api/v1/admin/roster') {
         const search = url.searchParams.get('search') || '';
+        if (search === 'last-current') {
+          currentQueryReads++;
+          return reply(200, { items: [{ ...pageTwoMember, role: promoted ? 'SUB_REP' : 'STUDENT' }],
+            page: 0, size: 20, totalElements: 1, totalPages: 1,
+            hasNext: false, hasPrevious: false });
+        }
         if (search === 'last-page') {
           const page = Number(url.searchParams.get('page') || 0);
           const items = page === 0 ? Array.from({ length: 20 }, (_, i) => rosterItem(`other${i}@uom.lk`, `Other${i}`))
@@ -203,6 +210,33 @@ test('delayed promotion does not strand a newer roster search', async () => {
     release();
     await page.getByText('Last Student is now Sub Rep.').waitFor();
     await page.getByText('beta@uom.lk').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Refresh' }).isEnabled(), true);
+  } finally {
+    release(); mutationGate = undefined;
+    await context.close(); actors.delete(id);
+  }
+});
+
+test('a completed mutation refreshes the changed query after its earlier read', async () => {
+  promoted = false;
+  currentQueryReads = 0;
+  let release;
+  mutationGate = { promise: new Promise((resolve) => { release = resolve; }) };
+  const { page, context, id } = await open('FACULTY_ADMIN');
+  try {
+    await page.getByRole('searchbox', { name: 'Search roster' }).fill('last-page');
+    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByText('last@uom.lk').waitFor();
+    await page.getByRole('button', { name: 'Promote to Sub Rep' }).click();
+    await page.getByRole('searchbox', { name: 'Search roster' }).fill('last-current');
+    const row = page.getByRole('row').filter({ hasText: 'last@uom.lk' });
+    await row.getByText('Student', { exact: true }).waitFor();
+    assert.equal(currentQueryReads, 1, 'changed query must finish before mutation commits');
+    release();
+    await row.getByText('Sub Rep', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('searchbox', { name: 'Search roster' }).inputValue(), 'last-current');
+    assert.equal(await page.getByRole('status').filter({ hasText: '1 total' }).count(), 1);
+    assert.ok(currentQueryReads >= 2, 'mutation must fetch current query after committing');
     assert.equal(await page.getByRole('button', { name: 'Refresh' }).isEnabled(), true);
   } finally {
     release(); mutationGate = undefined;

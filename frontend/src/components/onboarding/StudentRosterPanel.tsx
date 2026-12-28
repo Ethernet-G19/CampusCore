@@ -115,6 +115,8 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
       if (requestId === latestRequest.current && requestedQueryKey === latestQueryKey.current) setLoading(false);
     }
   }, [queryKey, rosterFilters]);
+  const latestLoadRoster = useRef(loadRoster);
+  latestLoadRoster.current = loadRoster;
 
   useEffect(() => {
     loadRoster();
@@ -130,7 +132,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
         action === 'promote'
           ? await promoteToSubRep(member.userId)
           : await demoteFromSubRep(member.userId);
-      if (queryKey === latestQueryKey.current) await loadRoster();
+      await latestLoadRoster.current();
       setActionMessage(
         `${updated.firstName} ${updated.lastName} is now ${ROLE_LABELS[updated.role]}.`
       );
@@ -153,7 +155,7 @@ export default function StudentRosterPanel({ context, refreshSignal }: StudentRo
         await cancelPendingInvitation(member.email);
         setActionMessage(`Invitation cancelled for ${member.email}.`);
       }
-      if (queryKey === latestQueryKey.current) await loadRoster();
+      await latestLoadRoster.current();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to update pending invitation.');
     } finally {
