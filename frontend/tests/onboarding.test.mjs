@@ -359,6 +359,15 @@ test('roster proxy validates query filters, blocks unauthorized roles, and strip
   assert.deepEqual(await noMatches.json(), {
     items: [], page: 0, size: 20, totalElements: 0, totalPages: 0, hasNext: false, hasPrevious: false,
   });
+
+  for (const page of [1, 2147483647]) {
+    globalThis.fetch = async () => Response.json({ items: [], page, size: 20,
+      totalElements: 20, totalPages: 1, hasNext: false, hasPrevious: true });
+    const empty = await route.GET(makeReq(repToken, `?page=${page}&size=20`));
+    assert.equal(empty.status, 200);
+    assert.deepEqual(await empty.json(), { items: [], page, size: 20,
+      totalElements: 20, totalPages: 1, hasNext: false, hasPrevious: true });
+  }
 });
 
 test('sub-rep promotion/demotion proxy validates UUID, action, origin, and role RBAC', async () => {

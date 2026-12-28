@@ -22,6 +22,9 @@ let origin;
 let refreshCalls = 0;
 let alphaSeenResolve;
 let alphaSeen = new Promise((resolve) => { alphaSeenResolve = resolve; });
+let mutationGate;
+let promoted = false;
+const pageTwoMember = rosterItem('last@uom.lk', 'Last');
 
 const listen = (server) => new Promise((resolve, reject) => {
   server.once('error', reject);
@@ -71,6 +74,13 @@ before(async () => {
       if (url.pathname === '/api/v1/batches') return reply(200, [{ id: batchId, name: 'Batch 26', year: '2026', degreeId, degreeName: 'Computing' }]);
       if (url.pathname === '/api/v1/admin/roster') {
         const search = url.searchParams.get('search') || '';
+        if (search === 'last-page') {
+          const page = Number(url.searchParams.get('page') || 0);
+          const items = page === 0 ? Array.from({ length: 20 }, (_, i) => rosterItem(`other${i}@uom.lk`, `Other${i}`))
+            : page === 1 && !promoted ? [pageTwoMember] : [];
+          return reply(200, { items, page, size: 20, totalElements: promoted ? 20 : 21,
+            totalPages: promoted ? 1 : 2, hasNext: !promoted && page === 0, hasPrevious: page > 0 });
+        }
         if (search === 'alpha') {
           alphaSeenResolve();
           await pause(300);
@@ -79,6 +89,11 @@ before(async () => {
           : search === 'beta' ? rosterItem('beta@uom.lk', 'Beta') : rosterItem('default@uom.lk', 'Default');
         return reply(200, { items: [item], page: 0, size: 20, totalElements: 1, totalPages: 1,
           hasNext: false, hasPrevious: false });
+      }
+      if (url.pathname === `/api/v1/admin/users/${pageTwoMember.userId}/promote-sub-rep` && request.method === 'POST') {
+        if (mutationGate) await mutationGate.promise;
+        promoted = true;
+        return reply(200, { ...pageTwoMember, role: 'SUB_REP' });
       }
       return reply(404, {});
     } catch {
@@ -170,6 +185,45 @@ test('late older roster response cannot replace the latest search results', asyn
   } finally {
     await context.close();
     actors.delete(id);
+  }
+});
+
+test('delayed promotion does not strand a newer roster search', async () => {
+  promoted = false;
+  let release;
+  mutationGate = { promise: new Promise((resolve) => { release = resolve; }) };
+  const { page, context, id } = await open('FACULTY_ADMIN');
+  try {
+    await page.getByRole('searchbox', { name: 'Search roster' }).fill('last-page');
+    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByText('last@uom.lk').waitFor();
+    await page.getByRole('button', { name: 'Promote to Sub Rep' }).click();
+    await page.getByRole('searchbox', { name: 'Search roster' }).fill('beta');
+    await page.getByText('beta@uom.lk').waitFor();
+    release();
+    await page.getByText('Last Student is now Sub Rep.').waitFor();
+    await page.getByText('beta@uom.lk').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Refresh' }).isEnabled(), true);
+  } finally {
+    release(); mutationGate = undefined;
+    await context.close(); actors.delete(id);
+  }
+});
+
+test('promotion of the only row on page two returns to the remaining page', async () => {
+  promoted = false;
+  const { page, context, id } = await open('FACULTY_ADMIN');
+  try {
+    await page.getByRole('searchbox', { name: 'Search roster' }).fill('last-page');
+    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByText('last@uom.lk').waitFor();
+    await page.getByRole('button', { name: 'Promote to Sub Rep' }).click();
+    await page.getByText('other0@uom.lk').waitFor();
+    assert.equal(await page.getByText('last@uom.lk').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Previous' }).isEnabled(), false);
+    assert.equal(await page.getByRole('button', { name: 'Refresh' }).isEnabled(), true);
+  } finally {
+    await context.close(); actors.delete(id);
   }
 });
 

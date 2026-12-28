@@ -17,6 +17,8 @@ import java.util.Base64;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -120,7 +122,17 @@ public class RefreshTokenService {
         refreshTokenRepository.findUserIdByTokenHash(hash).ifPresent(userId -> {
             refreshTokenRepository.lockUser(userId);
             refreshTokenRepository.findForUpdateByTokenHash(hash).ifPresent(token -> {
-                refreshTokenRepository.revokeAllByUser(token.getUser());
+                token.setRevoked(true);
+                refreshTokenRepository.save(token);
+                String successorHash = token.getReplacedByTokenHash();
+                Set<String> visited = new HashSet<>();
+                while (successorHash != null && visited.add(successorHash)) {
+                    RefreshToken successor = refreshTokenRepository.findForUpdateByTokenHash(successorHash).orElse(null);
+                    if (successor == null) break;
+                    successor.setRevoked(true);
+                    refreshTokenRepository.save(successor);
+                    successorHash = successor.getReplacedByTokenHash();
+                }
             });
         });
     }

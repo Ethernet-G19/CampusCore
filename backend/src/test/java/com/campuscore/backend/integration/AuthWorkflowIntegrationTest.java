@@ -304,6 +304,17 @@ class AuthWorkflowIntegrationTest {
         }
     }
 
+    @Test void olderLoginLogoutDoesNotRevokeNewerIndependentLogin() throws Exception {
+        User user = account(Role.STUDENT);
+        String older = login(user).get("refreshToken").asText();
+        String newer = login(user).get("refreshToken").asText();
+        assertEquals(204, post("/api/v1/auth/logout", Map.of("refreshToken", older), null).getStatusCode().value());
+        String successor = ok(post("/api/v1/auth/refresh", Map.of("refreshToken", newer), null))
+                .get("refreshToken").asText();
+        assertEquals(204, post("/api/v1/auth/logout", Map.of("refreshToken", newer), null).getStatusCode().value());
+        assertEquals(401, post("/api/v1/auth/refresh", Map.of("refreshToken", successor), null).getStatusCode().value());
+    }
+
     @Test void predecessorIsRejectedAfterGraceWhileSuccessorRemainsValid() throws Exception {
         User user = account(Role.STUDENT);
         String predecessor = login(user).get("refreshToken").asText();

@@ -192,7 +192,7 @@ export function parseRosterPage(value: unknown): RosterPage | null {
   if (
     !items || items.length > size ||
     totalPages !== Math.ceil(totalElements / size) ||
-    (totalPages === 0 ? page !== 0 || items.length !== 0 : page >= totalPages) ||
+    (page >= totalPages && items.length !== 0) ||
     value.hasPrevious !== (page > 0) ||
     value.hasNext !== (page + 1 < totalPages)
   ) return null;
