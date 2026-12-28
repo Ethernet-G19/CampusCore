@@ -95,7 +95,7 @@ jobs:
 
       - name: Fail if the PostgreSQL tests were skipped
         run: |
-          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest LedgerPostgresIntegrationTest PollPostgresIntegrationTest FacilityBookingPostgresIntegrationTest PollConcurrencyPostgresIntegrationTest; do
+          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest LedgerPostgresIntegrationTest PollPostgresIntegrationTest FacilityBookingPostgresIntegrationTest PollConcurrencyPostgresIntegrationTest SlotMatcherPostgresIntegrationTest; do
             f=$(ls target/surefire-reports/TEST-*."$t".xml 2>/dev/null | head -n1)
             if [ -z "$f" ]; then echo "::error::No report for $t"; exit 1; fi
             tests=$(grep -o ' tests="[0-9]*"' "$f" | head -n1 | grep -o '[0-9]*')
@@ -173,6 +173,8 @@ jobs:
           tests/ledger-dashboard-render.test.mjs
           tests/ledger-proxy.test.mjs
           tests/ledger-service.test.mjs
+          tests/calendar.test.mjs
+          tests/calendar-refresh-shared.test.mjs
 
       - name: Production build
         run: npm run build
