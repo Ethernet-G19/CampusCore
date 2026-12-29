@@ -6,7 +6,7 @@ import { Faculty, FacultyInvitation } from "@/types/academic";
 interface DispatcherSectionProps {
   faculties: Faculty[];
   invitations: FacultyInvitation[];
-  onDispatch: (facultyName: string, email: string) => void;
+  onDispatch: (facultyId: string, email: string, facultyName: string) => Promise<void>;
 }
 
 export default function DispatcherSection({
@@ -14,19 +14,36 @@ export default function DispatcherSection({
   invitations,
   onDispatch,
 }: DispatcherSectionProps) {
-  const [selectedFaculty, setSelectedFaculty] = useState(
-    faculties[0]?.name || "Information Technology"
-  );
+  const [selectedFacultyId, setSelectedFacultyId] = useState(faculties[0]?.id || "");
   const [email, setEmail] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const effectiveFacultyId = faculties.some((faculty) => faculty.id === selectedFacultyId)
+    ? selectedFacultyId
+    : faculties[0]?.id || "";
+  const selectedFaculty = faculties.find((faculty) => faculty.id === effectiveFacultyId);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) return;
-    onDispatch(selectedFaculty, email);
-    setSuccessMsg(`Invitation dispatched to ${email}`);
-    setEmail("");
-    setTimeout(() => setSuccessMsg(""), 4000);
+    setErrorMsg("");
+    setSuccessMsg("");
+    if (!selectedFaculty) {
+      setErrorMsg("Select a faculty before sending an invitation.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await onDispatch(selectedFaculty.id, email, selectedFaculty.name);
+      setSuccessMsg(`Invitation dispatched to ${email}`);
+      setEmail("");
+      setTimeout(() => setSuccessMsg(""), 4000);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Unable to dispatch invitation.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -54,12 +71,14 @@ export default function DispatcherSection({
                 SELECT FACULTY
               </label>
               <select
-                value={selectedFaculty}
-                onChange={(e) => setSelectedFaculty(e.target.value)}
+                value={effectiveFacultyId}
+                disabled={faculties.length === 0 || isSubmitting}
+                onChange={(e) => setSelectedFacultyId(e.target.value)}
                 className="w-full px-4 py-2.5 rounded-lg bg-[#f4f7f9] border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#00838f]"
               >
+                {faculties.length === 0 && <option value="">No faculty available</option>}
                 {faculties.map((f) => (
-                  <option key={f.id} value={f.name}>
+                  <option key={f.id} value={f.id}>
                     Faculty of {f.name}
                   </option>
                 ))}
@@ -74,8 +93,9 @@ export default function DispatcherSection({
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@it.campuscore.edu"
+                placeholder="name@uom.lk"
                 required
+                disabled={isSubmitting}
                 className="w-full px-4 py-2.5 rounded-lg bg-[#f4f7f9] border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#00838f]"
               />
             </div>
@@ -83,10 +103,12 @@ export default function DispatcherSection({
             <div className="pt-2">
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-lg text-xs font-semibold text-white bg-[#007b8a] hover:bg-[#006975] shadow-sm transition-all"
+                disabled={isSubmitting || !selectedFaculty}
+                className="px-5 py-2.5 rounded-lg text-xs font-semibold text-white bg-[#007b8a] hover:bg-[#006975] shadow-sm transition-all disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Dispatch invite
+                {isSubmitting ? "Dispatching..." : "Dispatch invite"}
               </button>
+              {errorMsg && <p role="alert" className="mt-2 text-xs text-red-600">{errorMsg}</p>}
               {successMsg && (
                 <p className="mt-2 text-xs text-emerald-600 font-medium">
                   {successMsg}

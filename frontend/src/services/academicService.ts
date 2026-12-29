@@ -12,7 +12,9 @@ import {
   FacultyInvitation,
   ModerationNotice,
 } from "@/types/academic";
-import { request } from "./api";
+import { ApiError, request } from "./api";
+import { authenticatedFetch } from "./authenticatedFetch";
+import { isUuid } from "@/lib/onboarding-contract";
 import { readMockData, saveMockData, validateMockWrite } from "./mockAcademicStore";
 
 import {
@@ -477,13 +479,45 @@ export async function getInvitations(): Promise<FacultyInvitation[]> {
 }
 
 export async function dispatchInvitation(
-  facultyName: string,
-  inviteeEmail: string
+  facultyId: string,
+  inviteeEmail: string,
+  facultyName: string
 ): Promise<FacultyInvitation> {
+  const email = inviteeEmail.trim();
+  if (!isUuid(facultyId) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ApiError(400, "Bad Request", "Choose a faculty and enter a valid email.");
+  }
+  if (isMockMode) {
+    throw new ApiError(400, "Bad Request", "Faculty administrator invitations require live backend mode.");
+  }
+
+  const response = await authenticatedFetch("/api/admin/faculty-invitations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ facultyId, email }),
+  });
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    throw new ApiError(
+      response.status,
+      typeof error.error === "string" ? error.error : "Invitation failed",
+      typeof error.message === "string" ? error.message : "Email dispatch failed."
+    );
+  }
+  if (
+    response.status !== 200 ||
+    !data ||
+    typeof data !== "object" ||
+    (data as Record<string, unknown>).success !== true
+  ) {
+    throw new ApiError(502, "Bad Gateway", "Email dispatch could not be confirmed.");
+  }
+
   return {
     id: `inv-${Date.now()}`,
     facultyName,
-    inviteeEmail,
+    inviteeEmail: email,
     sentDate: new Intl.DateTimeFormat("en-GB", {
       day: "2-digit",
       month: "short",

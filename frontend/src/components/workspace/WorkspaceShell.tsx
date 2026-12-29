@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import LogoutButton from '@/components/layout/LogoutButton';
 import { getNoticeContext } from '@/services/noticeService';
 import type { NoticeContext } from '@/types/notice-context';
-import { canAccessAcademicAdmin, workspaceInitials, workspaceRoleLabels } from '@/lib/workspace';
+import { canAccessAcademicAdmin, canAccessOnboarding, workspaceInitials, workspaceRoleLabels } from '@/lib/workspace';
 
 const IdentityContext = createContext<NoticeContext | null>(null);
 
@@ -149,6 +149,9 @@ export default function WorkspaceShell({ children }: { children: React.ReactNode
           <NavigationGroup title="Workspace" items={identity && ['FACULTY_ADMIN', 'MAIN_REP', 'SUB_REP', 'STUDENT'].includes(identity.role)
               ? [...workspace, { label: 'Financial Ledger', icon: 'wallet', href: '/dashboard/ledger' }]
               : workspace} pathname={pathname} close={navigate} />
+          {canAccessOnboarding(identity?.role) && (
+            <NavigationGroup title="Governance" items={[{ label: 'Onboarding & Reps', icon: 'shield', href: '/dashboard/onboarding' }]} pathname={pathname} close={navigate} />
+          )}
           <NavigationGroup title="Campus Utilities" items={utilities} pathname={pathname} close={navigate} />
           <div className="border-t border-[#E8EEF2] px-4 py-4">
             <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-[#728496]">Admin Hub</p>

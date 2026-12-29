@@ -5,10 +5,17 @@ import type { NoticeContext, NoticeDegree } from '@/types/notice-context';
 import { parseNoticeContext, parseNoticeDegrees } from '@/lib/notice-context';
 import { requestWithRefresh } from './refresh-client';
 
-
-
 async function noticeRequest(url: string, options: RequestInit): Promise<unknown> {
-  const response = await requestWithRefresh(url, options);
+  let response: Response;
+  try {
+    response = await requestWithRefresh(url, options);
+  } catch (error) {
+    if (error instanceof ApiError && error.status !== 0) throw error;
+    if (error instanceof ApiError) {
+      throw new ApiError(0, 'Connection Failed', 'Unable to reach the Noticeboard service');
+    }
+    throw error;
+  }
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const error = data && typeof data === 'object' ? data as Record<string, unknown> : {};

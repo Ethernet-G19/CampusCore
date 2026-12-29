@@ -64,7 +64,7 @@ export default function LoginPage() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full px-4 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
-            placeholder="email@university.edu"
+            placeholder="name@uom.lk"
           />
         </div>
 

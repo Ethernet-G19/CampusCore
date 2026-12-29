@@ -120,7 +120,7 @@ async function open(actor) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }); contexts.push(context);
   context.setDefaultTimeout(15000); const page = await context.newPage(); actor.page = page; actor.context = context;
   await page.goto(`${origin}/auth/login`);
-  await page.getByPlaceholder('email@university.edu').fill(actor.email);
+  await page.getByPlaceholder('name@uom.lk').fill(actor.email);
   await page.locator('input[type=password]').fill(actor.password);
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await page.waitForURL(actor.role === 'SYSTEM_ADMIN' ? '**/admin/academic' : '**/dashboard');
@@ -227,9 +227,9 @@ try {
   await ready(`${origin}/dashboard/notices`, frontend, 307, () => frontendLog);
   console.log('PASS startup: production Next.js connected to the real local backend.');
 
-  await check('MIGRATIONS', 'Flyway complete schema (V1-V6.5 and later) and validated Noticeboard CHECK constraints', async () => {
+  await check('MIGRATIONS', 'Flyway complete schema through V11 and validated Noticeboard CHECK constraints', async () => {
     const versions = sql("SELECT version || ':' || success::text FROM public.flyway_schema_history ORDER BY installed_rank;").split(/\r?\n/);
-    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true', '6.5:true', '7:true', '8:true', '9:true']);
+    assert.deepEqual(versions, ['1:true', '2:true', '3:true', '4:true', '5:true', '6:true', '6.5:true', '7:true', '8:true', '9:true', '10:true', '11:true']);
     assert.ok(versions.every((v) => v.endsWith(':true')), `Failed migration found: ${versions.join(', ')}`);
     assert.equal(sql("SELECT count(*) FROM pg_constraint WHERE conrelid='public.notices'::regclass AND conname='ck_notice_audience_shape' AND convalidated;"), '1');
   });
@@ -426,6 +426,10 @@ try {
     await actor.page.waitForFunction(() => document.querySelector('#notice-feed')?.getAttribute('aria-busy') === 'false');
     const after = await actor.context.cookies(); const rotated = after.find((cookie) => cookie.name === 'campuscore_refresh');
     assert.ok(rotated && rotated.value !== refresh.value, 'Refresh cookie must rotate'); privateValues.add(rotated.value);
+    const replay = await fetch(`${api}/api/v1/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: refresh.value }) });
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).refreshToken, rotated.value);
+    await pause(31000);
     assert.equal((await fetch(`${api}/api/v1/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken: refresh.value }) })).status, 401);
     await actor.context.clearCookies({ name: 'campuscore_token' });
     await actor.page.goto(`${origin}/dashboard/notices`); await actor.page.waitForURL('**/dashboard/notices');

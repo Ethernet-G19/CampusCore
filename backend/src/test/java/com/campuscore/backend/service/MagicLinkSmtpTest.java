@@ -46,6 +46,7 @@ class MagicLinkSmtpTest {
             sender.setHost(server.getInetAddress().getHostAddress()); sender.setPort(server.getLocalPort());
             sender.getJavaMailProperties().setProperty("mail.smtp.connectiontimeout","5000");
             sender.getJavaMailProperties().setProperty("mail.smtp.timeout","5000");
+            sender.getJavaMailProperties().setProperty("mail.smtp.writetimeout","5000");
             FacultyRepository faculties=mock(FacultyRepository.class);
             BatchRepository batches=mock(BatchRepository.class);
             MagicLinkTokenRepository tokens=mock(MagicLinkTokenRepository.class);

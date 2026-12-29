@@ -16,3 +16,7 @@ export function workspaceInitials(displayName: string): string {
 export function canAccessAcademicAdmin(role: NoticeRole | undefined): boolean {
   return role === 'SYSTEM_ADMIN';
 }
+
+export function canAccessOnboarding(role: NoticeRole | undefined): boolean {
+  return role === 'SYSTEM_ADMIN' || role === 'FACULTY_ADMIN' || role === 'MAIN_REP';
+}

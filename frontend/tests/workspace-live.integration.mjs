@@ -109,7 +109,7 @@ before(async () => {
   const next = start(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(nextPort)], process.cwd(), { JWT_SECRET: key, BACKEND_URL: api, BACKEND_API_URL: api, NEXT_TELEMETRY_DISABLED: '1' }, value => { nextLog += value; });
   await ready(origin + '/dashboard', next, 307);
   const versions = sql("SELECT CASE WHEN success THEN version ELSE 'FAILED' END FROM flyway_schema_history WHERE version IS NOT NULL OR NOT success ORDER BY installed_rank").split(/\r?\n/);
-  assert.deepEqual(versions, ['1', '2', '3', '4', '5', '6', '6.5', '7', '8', '9']);
+  assert.deepEqual(versions, ['1', '2', '3', '4', '5', '6', '6.5', '7', '8', '9', '10', '11']);
   const admin = await account('SYSTEM_ADMIN');
   facultyA = await spring('/api/v1/faculties', { name: `T8A Faculty A ${randomUUID().slice(0, 8)}` }, admin, 201);
   facultyB = await spring('/api/v1/faculties', { name: `T8A Faculty B ${randomUUID().slice(0, 8)}` }, admin, 201);

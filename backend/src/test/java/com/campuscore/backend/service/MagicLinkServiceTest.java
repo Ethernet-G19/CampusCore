@@ -35,7 +35,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class MagicLinkServiceTest {
 
-    private static final String ACTOR_EMAIL = "manager@university.edu";
+    private static final String ACTOR_EMAIL = "manager@uom.lk";
 
     @Mock private MagicLinkTokenRepository magicLinkTokenRepository;
     @Mock private FacultyRepository facultyRepository;
@@ -68,12 +68,12 @@ class MagicLinkServiceTest {
         authorize(Role.FACULTY_ADMIN, faculty, null);
         when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
         when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
-        AppointRepRequest request = request("MainRep@University.Edu", Role.MAIN_REP, faculty, batch);
+        AppointRepRequest request = request("MainRep@UOM.LK", Role.MAIN_REP, faculty, batch);
 
         magicLinkService.generateAndSendMagicLink(request, ACTOR_EMAIL);
 
         MagicLinkToken token = savedToken();
-        assertEquals("mainrep@university.edu", token.getEmail());
+        assertEquals("mainrep@uom.lk", token.getEmail());
         assertEquals(Role.MAIN_REP, token.getAssignedRole());
         assertEquals(faculty, token.getFaculty());
         assertEquals(batch, token.getBatch());
@@ -89,10 +89,10 @@ class MagicLinkServiceTest {
         when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
         when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
         when(userRepository.existsByEmailIgnoreCaseAndRoleAndBatch_Id(
-                "subrep@university.edu", Role.STUDENT, batch.getId())).thenReturn(true);
+                "subrep@uom.lk", Role.STUDENT, batch.getId())).thenReturn(true);
 
         magicLinkService.generateAndSendMagicLink(
-                request("subrep@university.edu", Role.SUB_REP, faculty, batch), ACTOR_EMAIL);
+                request("subrep@uom.lk", Role.SUB_REP, faculty, batch), ACTOR_EMAIL);
 
         assertEquals(Role.SUB_REP, savedToken().getAssignedRole());
     }
@@ -104,7 +104,7 @@ class MagicLinkServiceTest {
         when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
 
         assertThrows(AccessDeniedException.class, () -> magicLinkService.generateAndSendMagicLink(
-                request("rep@university.edu", Role.MAIN_REP, otherFaculty, batch), ACTOR_EMAIL));
+                request("rep@uom.lk", Role.MAIN_REP, otherFaculty, batch), ACTOR_EMAIL));
         verifyNoInteractions(magicLinkTokenRepository, mailSender);
     }
 
@@ -114,7 +114,7 @@ class MagicLinkServiceTest {
         when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
 
         assertThrows(AccessDeniedException.class, () -> magicLinkService.generateAndSendMagicLink(
-                request("rep@university.edu", Role.MAIN_REP, faculty, null), ACTOR_EMAIL));
+                request("rep@uom.lk", Role.MAIN_REP, faculty, null), ACTOR_EMAIL));
         verifyNoInteractions(magicLinkTokenRepository, mailSender);
     }
 
@@ -125,7 +125,7 @@ class MagicLinkServiceTest {
         when(batchRepository.findById(otherBatch.getId())).thenReturn(Optional.of(otherBatch));
 
         assertThrows(AccessDeniedException.class, () -> magicLinkService.generateAndSendMagicLink(
-                request("subrep@university.edu", Role.SUB_REP, otherFaculty, otherBatch), ACTOR_EMAIL));
+                request("subrep@uom.lk", Role.SUB_REP, otherFaculty, otherBatch), ACTOR_EMAIL));
         verifyNoInteractions(magicLinkTokenRepository, mailSender);
     }
 
@@ -135,10 +135,10 @@ class MagicLinkServiceTest {
         when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
         when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
         when(userRepository.existsByEmailIgnoreCaseAndRoleAndBatch_Id(
-                "outsider@university.edu", Role.STUDENT, batch.getId())).thenReturn(false);
+                "outsider@uom.lk", Role.STUDENT, batch.getId())).thenReturn(false);
 
         assertThrows(AccessDeniedException.class, () -> magicLinkService.generateAndSendMagicLink(
-                request("outsider@university.edu", Role.SUB_REP, faculty, batch), ACTOR_EMAIL));
+                request("outsider@uom.lk", Role.SUB_REP, faculty, batch), ACTOR_EMAIL));
         verifyNoInteractions(magicLinkTokenRepository, mailSender);
     }
 
@@ -149,7 +149,7 @@ class MagicLinkServiceTest {
         when(batchRepository.findById(batch.getId())).thenReturn(Optional.of(batch));
 
         magicLinkService.generateAndSendStudentInvitation(
-                request("student@university.edu", Role.STUDENT, faculty, batch), ACTOR_EMAIL);
+                request("student@uom.lk", Role.STUDENT, faculty, batch), ACTOR_EMAIL);
 
         MagicLinkToken token = savedToken();
         assertEquals(Role.STUDENT, token.getAssignedRole());
@@ -163,12 +163,108 @@ class MagicLinkServiceTest {
         when(facultyRepository.findById(faculty.getId())).thenReturn(Optional.of(faculty));
 
         magicLinkService.generateAndSendFacultyAdminInvitation(
-                request("facultyadmin@university.edu", Role.FACULTY_ADMIN, faculty, null), ACTOR_EMAIL);
+                request("facultyadmin@uom.lk", Role.FACULTY_ADMIN, faculty, null), ACTOR_EMAIL);
 
         MagicLinkToken token = savedToken();
         assertEquals(Role.FACULTY_ADMIN, token.getAssignedRole());
         assertEquals(faculty, token.getFaculty());
         assertNull(token.getBatch());
+    }
+
+    @Test
+    void resendRotatesPendingTokenAndSendsReplacement() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        MagicLinkToken pending = pendingInvitation("pending@uom.lk", Role.STUDENT, faculty, batch);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("pending@uom.lk"), any())).thenReturn(Optional.of(pending));
+        when(magicLinkTokenRepository.existsByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfter(
+                eq("pending@uom.lk"), any())).thenReturn(false);
+
+        magicLinkService.resendPendingInvitation("Pending@uom.lk", ACTOR_EMAIL);
+
+        ArgumentCaptor<MagicLinkToken> saved = ArgumentCaptor.forClass(MagicLinkToken.class);
+        verify(magicLinkTokenRepository, times(2)).save(saved.capture());
+        assertTrue(pending.isUsed());
+        MagicLinkToken replacement = saved.getAllValues().get(1);
+        assertNotSame(pending, replacement);
+        assertEquals("pending@uom.lk", replacement.getEmail());
+        assertEquals(Role.STUDENT, replacement.getAssignedRole());
+        assertEquals(batch, replacement.getBatch());
+        assertNotEquals(pending.getTokenHash(), replacement.getTokenHash());
+        verify(mailSender).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void resendDoesNotIssueAnotherInvitationForAnActivatedAccount() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        MagicLinkToken pending = pendingInvitation("active@uom.lk", Role.STUDENT, faculty, batch);
+        User active = new User();
+        active.setEmail("active@uom.lk");
+        active.setActivated(true);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("active@uom.lk"), any())).thenReturn(Optional.of(pending));
+        when(userRepository.findByEmailIgnoreCase("active@uom.lk")).thenReturn(Optional.of(active));
+
+        assertThrows(com.campuscore.backend.exception.ResourceNotFoundException.class,
+                () -> magicLinkService.resendPendingInvitation("active@uom.lk", ACTOR_EMAIL));
+
+        assertTrue(pending.isUsed());
+        verify(magicLinkTokenRepository).save(pending);
+        verify(mailSender, never()).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void cancelInvalidatesScopedPendingInvitationWithoutSendingEmail() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        MagicLinkToken pending = pendingInvitation("pending@uom.lk", Role.STUDENT, faculty, batch);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("pending@uom.lk"), any())).thenReturn(Optional.of(pending));
+
+        magicLinkService.cancelPendingInvitation("pending@uom.lk", ACTOR_EMAIL);
+
+        assertTrue(pending.isUsed());
+        verify(magicLinkTokenRepository).save(pending);
+        verifyNoInteractions(mailSender);
+    }
+
+    @Test
+    void mainRepCannotManagePendingInvitationOutsideAssignedBatch() {
+        authorize(Role.MAIN_REP, faculty, batch);
+        MagicLinkToken pending = pendingInvitation("pending@uom.lk", Role.STUDENT, otherFaculty, otherBatch);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("pending@uom.lk"), any())).thenReturn(Optional.of(pending));
+
+        assertThrows(AccessDeniedException.class,
+                () -> magicLinkService.cancelPendingInvitation("pending@uom.lk", ACTOR_EMAIL));
+
+        verify(magicLinkTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void mainRepCannotManageMainRepInvitationInAssignedBatch() {
+        authorize(Role.MAIN_REP, faculty, batch);
+        MagicLinkToken pending = pendingInvitation("mainrep@uom.lk", Role.MAIN_REP, faculty, batch);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("mainrep@uom.lk"), any())).thenReturn(Optional.of(pending));
+
+        assertThrows(AccessDeniedException.class,
+                () -> magicLinkService.cancelPendingInvitation("mainrep@uom.lk", ACTOR_EMAIL));
+
+        verify(magicLinkTokenRepository, never()).save(any());
+    }
+
+    @Test
+    void facultyAdminCannotManageFacultyAdminInvitation() {
+        authorize(Role.FACULTY_ADMIN, faculty, null);
+        MagicLinkToken pending = pendingInvitation("facultyadmin@uom.lk", Role.FACULTY_ADMIN, faculty, null);
+        when(magicLinkTokenRepository.findFirstByEmailIgnoreCaseAndIsUsedFalseAndExpiresAtAfterOrderByCreatedAtDesc(
+                eq("facultyadmin@uom.lk"), any())).thenReturn(Optional.of(pending));
+
+        assertThrows(AccessDeniedException.class,
+                () -> magicLinkService.resendPendingInvitation("facultyadmin@uom.lk", ACTOR_EMAIL));
+
+        verify(magicLinkTokenRepository, never()).save(any());
+        verifyNoInteractions(mailSender);
     }
 
     private void authorize(Role role, Faculty assignedFaculty, Batch assignedBatch) {
@@ -193,5 +289,16 @@ class MagicLinkServiceTest {
         ArgumentCaptor<MagicLinkToken> captor = ArgumentCaptor.forClass(MagicLinkToken.class);
         verify(magicLinkTokenRepository).save(captor.capture());
         return captor.getValue();
+    }
+
+    private MagicLinkToken pendingInvitation(String email, Role role, Faculty selectedFaculty, Batch selectedBatch) {
+        MagicLinkToken token = new MagicLinkToken();
+        token.setEmail(email);
+        token.setTokenHash(UUID.randomUUID().toString());
+        token.setAssignedRole(role);
+        token.setFaculty(selectedFaculty);
+        token.setBatch(selectedBatch);
+        token.setExpiresAt(java.time.Instant.now().plusSeconds(3600));
+        return token;
     }
 }

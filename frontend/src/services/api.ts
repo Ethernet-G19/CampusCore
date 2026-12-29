@@ -1,26 +1,13 @@
 /**
  * Base HTTP Client for CampusCore REST API.
- * Configured with backend base URL and error handling.
+ * Academic requests use the same-origin authenticated Next.js proxy.
  */
 
-export class ApiError extends Error {
-  status: number;
-  error: string;
-  details?: string[];
+import { authenticatedFetch } from "./authenticatedFetch";
+import { ApiError } from "./apiError";
+export { ApiError } from "./apiError";
 
-  constructor(status: number, error: string, message: string, details?: string[]) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.error = error;
-    this.details = details;
-  }
-}
-
-// In Next.js client-side, NEXT_PUBLIC_API_URL can be set (e.g. "http://localhost:8080/api/v1").
-// If empty, falls back to "/api/v1" which Next.js rewrites to backend.
-const DEFAULT_API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+const DEFAULT_API_BASE_URL = "/api/academic";
 
 export async function request<T>(
   endpoint: string,
@@ -44,10 +31,10 @@ export async function request<T>(
 
   let response: Response;
   try {
-    response = await fetch(url, config);
-  } catch (networkError) {
-    const errorMsg =
-      networkError instanceof Error ? networkError.message : "Network error";
+    response = await authenticatedFetch(url, config);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    const errorMsg = error instanceof Error ? error.message : "Network error";
     throw new ApiError(
       0,
       "Connection Failed",

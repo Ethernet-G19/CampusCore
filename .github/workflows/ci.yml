@@ -95,7 +95,7 @@ jobs:
 
       - name: Fail if the PostgreSQL tests were skipped
         run: |
-          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest LedgerPostgresIntegrationTest PollPostgresIntegrationTest FacilityBookingPostgresIntegrationTest PollConcurrencyPostgresIntegrationTest; do
+          for t in NoticePostgresIntegrationTest AuthWorkflowIntegrationTest LedgerPostgresIntegrationTest PollPostgresIntegrationTest FacilityBookingPostgresIntegrationTest PollConcurrencyPostgresIntegrationTest SlotMatcherPostgresIntegrationTest; do
             f=$(ls target/surefire-reports/TEST-*."$t".xml 2>/dev/null | head -n1)
             if [ -z "$f" ]; then echo "::error::No report for $t"; exit 1; fi
             tests=$(grep -o ' tests="[0-9]*"' "$f" | head -n1 | grep -o '[0-9]*')
@@ -142,40 +142,70 @@ jobs:
       - name: Install from the lockfile
         run: npm ci
 
+      - name: Install production Chromium for UI regressions
+        run: npx playwright install --with-deps chromium
+
       - name: Lint
         run: npm run lint
 
-     # Excluded on purpose (manual opt-in runners that need Playwright + a browser,
-      # which are not declared in package.json):
-      #   tests/notice-ui.test.mjs
-      #   tests/live-auth.integration.mjs
-      #   tests/notice-live.integration.mjs
-      #   tests/workspace-live.integration.mjs
-      #   tests/booking-ui.test.mjs
-      #   tests/booking-live.integration.mjs
-      #   tests/cross-module-live.integration.mjs
-      - name: Unit tests (browser/live runners excluded, see comment above)
-        run: >-
-          node --test
-          tests/auth.test.mjs
-          tests/batch-payload.test.mjs
-          tests/notice.test.mjs
-          tests/notice-batch-contract.test.mjs
-          tests/notice-context.test.mjs
-          tests/notice-delete-proxy.test.mjs
-          tests/notice-tabs.test.mjs
-          tests/poll-proxy.test.mjs
-          tests/refresh-shared.test.mjs
-          tests/workspace-shell.test.mjs
-          tests/booking.test.mjs
-          tests/booking-refresh-shared.test.mjs
-          tests/ledger-context.test.mjs
-          tests/ledger-dashboard-render.test.mjs
-          tests/ledger-proxy.test.mjs
-          tests/ledger-service.test.mjs
+      - name: Unit and component tests
+        run: npm test
 
       - name: Production build
         run: npm run build
 
+      - name: Production browser regressions (including Slot Matcher consent)
+        run: npm run test:ui
+
       - name: TypeScript check
         run: npx tsc --noEmit
+
+  live:
+    name: Disposable PostgreSQL and real-stack browser regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install browser dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE=$(pwd)/node_modules/playwright" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_EXECUTABLE_PATH=$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
+      - name: Prepare disposable database cluster
+        run: |
+          PGBIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n1)
+          python3 backend/scripts/verify_t8b_fullstack.py prepare --pg-bin "$PGBIN" | tee /tmp/campuscore-prepare.log
+          STATE=$(sed -n 's/^PRIVATE_STATE=//p' /tmp/campuscore-prepare.log)
+          test -n "$STATE"
+          echo "REVIEW_STATE=$STATE" >> "$GITHUB_ENV"
+      - name: Build production frontend
+        run: python3 backend/scripts/verify_t8b_fullstack.py build --state "$REVIEW_STATE"
+      - name: PostgreSQL regressions and IAM browser workflow
+        run: python3 backend/scripts/verify_t8b_fullstack.py regressions --state "$REVIEW_STATE"
+      - name: Seeded migration upgrade
+        run: python3 backend/scripts/verify_t8b_v7_upgrade.py --state "$REVIEW_STATE"
+      - name: Start disposable application and SMTP
+        run: python3 backend/scripts/verify_t8b_fullstack.py start --state "$REVIEW_STATE"
+      - name: Booking live
+        run: python3 backend/scripts/verify_t8b_fullstack.py browser --state "$REVIEW_STATE"
+      - name: Cross-module live
+        run: python3 backend/scripts/verify_t8b_fullstack.py cross-browser --state "$REVIEW_STATE"
+      - name: Noticeboard live
+        run: python3 backend/scripts/verify_t8b_fullstack.py notice-browser --state "$REVIEW_STATE"
+      - name: Workspace live
+        run: python3 backend/scripts/verify_t8b_fullstack.py workspace-browser --state "$REVIEW_STATE"
+      - name: Stop disposable services
+        if: always() && env.REVIEW_STATE != ''
+        run: python3 backend/scripts/verify_t8b_fullstack.py stop --state "$REVIEW_STATE"

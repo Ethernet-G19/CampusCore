@@ -243,14 +243,10 @@ export default function AcademicDashboard() {
   };
 
   // --- Dispatcher Handlers ---
-  const handleDispatchInvite = async (facultyName: string, email: string) => {
-    try {
-      await academicService.dispatchInvitation(facultyName, email);
-      showToast(`Invitation dispatched to ${email}`);
-      refreshData();
-    } catch (err) {
-      console.error(err);
-    }
+  const handleDispatchInvite = async (facultyId: string, email: string, facultyName: string) => {
+    await academicService.dispatchInvitation(facultyId, email, facultyName);
+    showToast(`Invitation dispatched to ${email}`);
+    refreshData();
   };
 
   // --- Notice Moderation Handlers ---
@@ -512,7 +508,7 @@ export default function AcademicDashboard() {
                     <p className="text-xs text-slate-400">
                       Backend API endpoint is set to:{" "}
                       <code className="font-mono text-[#007b8a] bg-slate-100 px-2 py-0.5 rounded">
-                        {process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1"}
+                        /api/academic
                       </code>
                     </p>
                     <div className="pt-4 border-t border-slate-100 flex items-center gap-3">

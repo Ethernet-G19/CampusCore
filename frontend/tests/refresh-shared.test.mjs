@@ -3,11 +3,24 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { randomBytes } from 'node:crypto';
+import { SignJWT } from 'jose';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
+const { NextRequest } = require('next/server');
 const originalFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = originalFetch; });
+const originalBackend = process.env.BACKEND_URL;
+const originalSecret = process.env.JWT_SECRET;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  delete globalThis[Symbol.for('campuscore.refresh-client.v1')];
+  delete globalThis[Symbol.for('campuscore.server-refresh.v1')];
+  if (originalBackend === undefined) delete process.env.BACKEND_URL;
+  else process.env.BACKEND_URL = originalBackend;
+  if (originalSecret === undefined) delete process.env.JWT_SECRET;
+  else process.env.JWT_SECRET = originalSecret;
+});
 
 // Same TS execution convention as notice.test.mjs.
 function modules() {
@@ -67,6 +80,20 @@ test('neither service keeps its own refresh state', () => {
     assert.ok(source.includes("from './refresh-client'"), `${file} must use the shared refresh client`);
   }
 });
+
+test('refresh client and API share the single ApiError export without an import cycle', async () => {
+  const load = modules();
+  const { ApiError } = load('src/services/apiError.ts');
+  assert.equal(load('src/services/api.ts').ApiError, ApiError);
+  const refreshClient = load('src/services/refresh-client.ts');
+  globalThis.fetch = async (url) => url === '/api/auth/refresh'
+    ? Response.json({}, { status: 401 })
+    : Response.json({}, { status: 401 });
+  await assert.rejects(
+    refreshClient.requestWithRefresh('/api/example', { method: 'GET' }),
+    (error) => error instanceof ApiError
+  );
+});
 test('expired Ledger and Noticeboard requests share one renewal and both recover', async () => {
   const load = modules();
   const { getNotices } = load('src/services/noticeService.ts');
@@ -103,4 +130,66 @@ test('expired Ledger and Noticeboard requests share one renewal and both recover
   assert.deepEqual(results, [[], summary]);
   assert.equal(refreshCalls, 1);
   assert.deepEqual([...seen.values()], [2, 2]);
+});
+
+test('staggered navigation and API renewal reuse one rotated session; 403 never refreshes', async () => {
+  process.env.BACKEND_URL = 'http://refresh-backend.test:8080';
+  const key = randomBytes(64);
+  process.env.JWT_SECRET = key.toString('base64');
+  const load = modules();
+  const navigationRoute = load('src/app/auth/refresh/route.ts');
+  const apiRoute = load('src/app/api/auth/refresh/route.ts');
+  const accessToken = await new SignJWT({ role: 'ROLE_STUDENT' }).setProtectedHeader({ alg: 'HS512' })
+    .setSubject('student@uom.lk').setExpirationTime('5m').sign(key);
+  let backendCalls = 0;
+  globalThis.fetch = async (url) => {
+    assert.equal(url, 'http://refresh-backend.test:8080/api/v1/auth/refresh');
+    backendCalls++;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    return Response.json({
+      accessToken,
+      refreshToken: 'rotated-refresh-token',
+      refreshTokenExpiresAt: Math.floor(Date.now() / 1000) + 3600,
+    });
+  };
+  const cookie = 'campuscore_refresh=shared-refresh-token';
+  const navigation = await navigationRoute.GET(new NextRequest('https://campus.test/auth/refresh?next=/dashboard/notices', { headers: { Cookie: cookie } }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const api = await apiRoute.POST(new NextRequest('https://campus.test/api/auth/refresh', { method: 'POST', headers: { Cookie: cookie } }));
+  assert.equal(backendCalls, 2, 'each renewal must consult Spring so revocation is observed');
+  assert.equal(navigation.status, 307);
+  assert.equal(api.status, 200);
+  assert.equal(navigation.cookies.get('campuscore_refresh').value, 'rotated-refresh-token');
+  assert.equal(api.cookies.get('campuscore_refresh').value, 'rotated-refresh-token');
+
+  const { requestWithRefresh } = load('src/services/refresh-client.ts');
+  let refreshCalls = 0;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/auth/refresh') refreshCalls++;
+    return Response.json({ error: 'Forbidden' }, { status: 403 });
+  };
+  const forbidden = await requestWithRefresh('/api/secured', { method: 'GET' });
+  assert.equal(forbidden.status, 403);
+  assert.equal(refreshCalls, 0);
+});
+
+ test('completed renewal never masks subsequent backend revocation', async () => {
+  process.env.BACKEND_URL = 'http://refresh-backend.test:8080';
+  const key = randomBytes(64);
+  process.env.JWT_SECRET = key.toString('base64');
+  const route = modules()('src/app/api/auth/refresh/route.ts');
+  const accessToken = await new SignJWT({ role: 'ROLE_STUDENT' }).setProtectedHeader({ alg: 'HS512' })
+    .setSubject('student@uom.lk').setExpirationTime('5m').sign(key);
+  let revoked = false;
+  globalThis.fetch = async () => revoked ? Response.json({}, { status: 401 }) : Response.json({
+    accessToken, refreshToken: 'successor', refreshTokenExpiresAt: Math.floor(Date.now() / 1000) + 3600,
+  });
+  const request = () => new NextRequest('https://campus.test/api/auth/refresh', {
+    method: 'POST', headers: { Cookie: 'campuscore_refresh=predecessor' },
+  });
+  assert.equal((await route.POST(request())).status, 200);
+  revoked = true;
+  const denied = await route.POST(request());
+  assert.equal(denied.status, 401);
+  assert.equal(denied.cookies.get('campuscore_refresh').value, '');
 });

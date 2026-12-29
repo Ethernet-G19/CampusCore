@@ -1,0 +1,11 @@
+package com.campuscore.backend.dto;
+
+public enum BulkInviteItemStatus {
+    SENT,
+    SKIPPED_ALREADY_REGISTERED,
+    SKIPPED_PENDING_INVITATION,
+    SKIPPED_DUPLICATE_IN_REQUEST,
+    FAILED_INVALID_EMAIL,
+    FAILED_RATE_LIMITED,
+    FAILED_DELIVERY
+}

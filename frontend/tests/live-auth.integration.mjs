@@ -45,9 +45,12 @@ try {
   assert.equal(renewed.status, 307);
   const rotatedCookies = pairs(renewed); assert.notEqual(rotatedCookies, sessionCookies);
   assert.equal((await call('/admin/academic', null, rotatedCookies)).status, 200);
-  assert.equal((await call('/api/auth/refresh', {}, refreshCookie)).status, 401);
+  const replay = await call('/api/auth/refresh', {}, refreshCookie);
+  assert.equal(replay.status, 200);
+  assert.equal(pairs(replay).split('; ').find(cookie => cookie.startsWith('campuscore_refresh=')), rotatedCookies.split('; ').find(cookie => cookie.startsWith('campuscore_refresh=')));
   const logout = await call('/api/auth/logout', {}, rotatedCookies); assert.equal(logout.status, 200);
   assert.equal((await call('/api/auth/refresh', {}, rotatedCookies)).status, 401);
+  assert.equal((await call('/api/auth/refresh', {}, refreshCookie)).status, 401);
   const invitation = await call('/register?token=' + encodeURIComponent(fixture.invitation));
   assert.equal(new URL(invitation.headers.get('location'), origin).search, '');
   assert.equal(invitation.headers.get('referrer-policy'), 'no-referrer');
@@ -72,7 +75,7 @@ try {
         const authEvents=[]; page.on('response', response => { const u=new URL(response.url()); if(u.pathname.includes('/auth/')) authEvents.push({path:u.pathname,status:response.status()}); });
         await page.route(url => /^\/api\/v1\/(faculties|degrees|batches)$/.test(url.pathname), route => route.abort());
         await page.goto(origin + '/admin/academic'); await page.waitForURL('**/auth/login');
-        await page.getByPlaceholder('email@university.edu').fill(fixture.email);
+        await page.getByPlaceholder('name@uom.lk').fill(fixture.email);
         await page.locator('input[type=password]').fill(fixture.password);
         await page.getByRole('button', { name: 'Sign In', exact: true }).click();
         await page.waitForURL('**/admin/academic');
@@ -96,7 +99,7 @@ try {
       await page.getByRole('button', { name: 'Activate Account', exact: true }).click();
       await page.waitForURL('**/auth/login?activated=true');
       assert(!(await context.cookies()).some(cookie => cookie.name === 'campuscore_token'));
-      await page.getByPlaceholder('email@university.edu').fill(fixture.browserEmail);
+      await page.getByPlaceholder('name@uom.lk').fill(fixture.browserEmail);
       await page.locator('input[type=password]').fill(fixture.password);
       await page.getByRole('button', { name: 'Sign In', exact: true }).click();
       await page.waitForURL('**/dashboard'); await context.close();

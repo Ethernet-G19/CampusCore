@@ -2,9 +2,9 @@ package com.campuscore.backend.security;
 
 import com.campuscore.backend.config.SecurityConfig;
 import com.campuscore.backend.controller.CurrentSessionController;
-import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.Batch;
 import com.campuscore.backend.entity.Degree;
+import com.campuscore.backend.entity.Faculty;
 import com.campuscore.backend.entity.User;
 import com.campuscore.backend.enums.Role;
 import com.campuscore.backend.exception.GlobalExceptionHandler;
@@ -97,6 +97,18 @@ class CurrentSessionSecurityTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("MAIN_REP"))
                 .andExpect(jsonPath("$.batchId").value(batch.getId().toString()))
                 .andExpect(jsonPath("$.batchName").value("Software Engineering 2026"));
+    }
+
+    @Test void mainRepReceivesOnlyTheirCurrentAssignedBatchId() throws Exception {
+        Batch batch = new Batch(UUID.randomUUID(), "Batch 24", "2024",
+                new Degree(UUID.randomUUID(), "Computing", faculty));
+        user.setRole(Role.MAIN_REP);
+        user.setBatch(batch);
+
+        mvc.perform(get("/api/v1/session").header("Authorization", "Bearer " + jwt.generateToken(user)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.batchId").value(batch.getId().toString()))
+                .andExpect(jsonPath("$.batchName").value("Batch 24"));
     }
 
     @Test void studentReceivesTheirAssignedBatchContext() throws Exception {

@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --test tests/academic.test.mjs tests/auth.test.mjs tests/batch-payload.test.mjs tests/booking.test.mjs tests/booking-refresh-shared.test.mjs tests/calendar.test.mjs tests/calendar-refresh-shared.test.mjs tests/ledger-context.test.mjs tests/ledger-dashboard-render.test.mjs tests/ledger-proxy.test.mjs tests/ledger-service.test.mjs tests/notice-context.test.mjs tests/notice.test.mjs tests/notice-batch-contract.test.mjs tests/notice-delete-proxy.test.mjs tests/notice-tabs.test.mjs tests/onboarding.test.mjs tests/poll-proxy.test.mjs tests/refresh-shared.test.mjs tests/workspace-shell.test.mjs",
+    "test:ui": "node --test tests/notice-ui.test.mjs tests/booking-ui.test.mjs tests/slot-matcher-ui.test.mjs tests/onboarding-ui.test.mjs"
   },
   "dependencies": {
     "jose": "^6.2.13",
@@ -20,6 +22,7 @@
     "@types/react-dom": "^18",
     "eslint": "^8",
     "eslint-config-next": "14.2.35",
+    "playwright": "^1.66.1",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
     "typescript": "^5"

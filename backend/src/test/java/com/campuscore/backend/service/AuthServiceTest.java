@@ -70,7 +70,7 @@ class AuthServiceTest {
     void redeemCreatesActivatedUserAndReturnsValidJwtAndRefreshToken() {
         when(magicLinkTokenRepository.findForRedemptionByTokenHash(SecurityUtils.hashToken(RAW_TOKEN)))
                 .thenReturn(Optional.of(invitation));
-        when(userRepository.findWithOrganizationByEmailIgnoreCase("rep@campus.edu")).thenReturn(Optional.empty());
+        when(userRepository.findForRedemptionByEmailIgnoreCase("rep@campus.edu")).thenReturn(Optional.empty());
         when(userRepository.saveAndFlush(any(User.class))).thenAnswer(call -> call.getArgument(0));
         RefreshToken refreshToken = new RefreshToken();
         refreshToken.setRawToken("new-refresh-token");
@@ -120,7 +120,7 @@ class AuthServiceTest {
         student.setBatch(batch);
         when(magicLinkTokenRepository.findForRedemptionByTokenHash(SecurityUtils.hashToken(RAW_TOKEN)))
                 .thenReturn(Optional.of(invitation));
-        when(userRepository.findWithOrganizationByEmailIgnoreCase("rep@campus.edu"))
+        when(userRepository.findForRedemptionByEmailIgnoreCase("rep@campus.edu"))
                 .thenReturn(Optional.of(student));
         when(userRepository.saveAndFlush(student)).thenReturn(student);
         when(refreshTokenService.createRefreshToken(student)).thenReturn(new RefreshToken());
@@ -140,7 +140,7 @@ class AuthServiceTest {
         existing.setBatch(new Batch(UUID.randomUUID(), "Other Batch", "2025", null));
         when(magicLinkTokenRepository.findForRedemptionByTokenHash(SecurityUtils.hashToken(RAW_TOKEN)))
                 .thenReturn(Optional.of(invitation));
-        when(userRepository.findWithOrganizationByEmailIgnoreCase("rep@campus.edu"))
+        when(userRepository.findForRedemptionByEmailIgnoreCase("rep@campus.edu"))
                 .thenReturn(Optional.of(existing));
 
         assertThrows(InvalidOperationException.class, () -> authService.redeemMagicLink(request()));

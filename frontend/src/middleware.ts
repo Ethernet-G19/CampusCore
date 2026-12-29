@@ -23,8 +23,14 @@ export async function middleware(request: NextRequest) {
     response.cookies.delete(AUTH_COOKIE_NAME);
     return response;
   }
-  if (request.nextUrl.pathname.startsWith('/admin/') && payload.role !== 'SYSTEM_ADMIN') {
-    return NextResponse.redirect(new URL('/dashboard', request.url));
+  if (request.nextUrl.pathname.startsWith('/admin/')) {
+    if (request.nextUrl.pathname === '/admin/users') {
+      if (!['SYSTEM_ADMIN', 'FACULTY_ADMIN', 'MAIN_REP'].includes(payload.role)) {
+        return NextResponse.redirect(new URL('/dashboard', request.url));
+      }
+    } else if (payload.role !== 'SYSTEM_ADMIN') {
+      return NextResponse.redirect(new URL('/dashboard', request.url));
+    }
   }
   return NextResponse.next();
 }

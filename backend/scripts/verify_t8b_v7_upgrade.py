@@ -88,6 +88,16 @@ def main():
              "AND contype='x' AND convalidated") != '1':
         raise RuntimeError('Booking exclusion constraint missing or unvalidated')
     print('PASS seeded V7 to V8: all nine tables unchanged, exact successful history and validated exclusion constraint')
+    migrate('9')
+    before_onboarding = snapshot()
+    migrate('10')
+    migrate('11')
+    if snapshot() != before_onboarding:
+        raise RuntimeError('Existing seeded records changed during V9 to V11 upgrade')
+    if query(HISTORY) != '1,2,3,4,5,6,6.5,7,8,9,10,11':
+        raise RuntimeError('Unexpected V11 migration history')
+    print('PASS seeded V9 to V10 to V11: existing records preserved and exact successful history')
+
 
 
 if __name__ == '__main__':

@@ -11,6 +11,7 @@ import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,6 +30,8 @@ class RefreshTokenServiceTest {
         repository = mock(RefreshTokenRepository.class);
         service = new RefreshTokenService(repository);
         ReflectionTestUtils.setField(service, "refreshTokenDurationMs", 604800000L);
+        ReflectionTestUtils.setField(service, "jwtSecretKey",
+                Base64.getEncoder().encodeToString("a-long-test-key-for-hmac-rotation".getBytes()));
         user = new User();
         user.setId(UUID.randomUUID());
         user.setActivated(true);
@@ -77,7 +80,7 @@ class RefreshTokenServiceTest {
         order.verify(repository).findForUpdateByTokenHash(tokenHash);
         order.verify(repository).lockUser(user.getId());
         order.verify(repository).revokeAllByUser(user);
-        order.verify(repository).save(any(RefreshToken.class));
+        verify(repository, times(2)).save(any(RefreshToken.class));
     }
 
     @Test
@@ -92,6 +95,30 @@ class RefreshTokenServiceTest {
         assertThrows(TokenRefreshException.class, () -> service.rotateRefreshToken(rawToken));
         verify(repository).lockUser(user.getId());
         verify(repository, never()).revokeAllByUser(any(User.class));
+    }
+
+    @Test
+    void duplicateRotationWithinGraceReturnsSameRawSuccessorWithoutExposingStoredHash() {
+        String rawToken = "already-rotated-once";
+        String oldHash = SecurityUtils.hashToken(rawToken);
+        RefreshToken old = token();
+        ReflectionTestUtils.setField(service, "refreshTokenReplayGraceMs", 30000L);
+        when(repository.findUserIdByTokenHash(oldHash)).thenReturn(Optional.of(user.getId()));
+        when(repository.findForUpdateByTokenHash(oldHash)).thenReturn(Optional.of(old));
+        when(repository.save(any(RefreshToken.class))).thenAnswer(call -> call.getArgument(0));
+
+        RefreshToken firstResult = service.rotateRefreshToken(rawToken);
+        String originalSuccessorRaw = firstResult.getRawToken();
+        String persistedHash = firstResult.getTokenHash();
+        when(repository.findReplayForUpdateByTokenHash(persistedHash)).thenReturn(Optional.of(firstResult));
+
+        RefreshToken replayResult = service.rotateRefreshToken(rawToken);
+
+        assertEquals(originalSuccessorRaw, replayResult.getRawToken());
+        assertEquals(SecurityUtils.hashToken(replayResult.getRawToken()), persistedHash);
+        assertNotEquals(persistedHash, replayResult.getRawToken());
+        assertFalse(replayResult.getRawToken().matches("(?i)[0-9a-f]{64}"));
+        verify(repository, times(1)).revokeAllByUser(user);
     }
 
     @Test

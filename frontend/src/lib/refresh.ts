@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BACKEND_URL, PRIVATE_HEADERS, REFRESH_COOKIE_NAME, clearSession, sessionResponse } from './session';
 
+// Spring serializes renewal and revocation across instances. Never cache credentials here.
 export async function refreshSession(request: NextRequest, destination?: URL) {
-  const fail = (status: number) => {
-    const response = destination ? NextResponse.redirect(new URL('/auth/login', request.url))
-      : NextResponse.json({ error: 'Please sign in again' }, { status, headers: PRIVATE_HEADERS });
-    return clearSession(response);
-  };
+  const fail = (status: number) => clearSession(destination
+    ? NextResponse.redirect(new URL('/auth/login', request.url))
+    : NextResponse.json({ error: 'Please sign in again' }, { status, headers: PRIVATE_HEADERS }));
   const refreshToken = request.cookies.get(REFRESH_COOKIE_NAME)?.value;
   if (!refreshToken) return fail(401);
   try {
