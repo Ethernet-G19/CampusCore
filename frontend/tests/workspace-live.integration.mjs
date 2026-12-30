@@ -406,6 +406,19 @@ test('Academic UI and proxy preserve cohort numbers across create, reads, update
   await page.getByRole('button', { name: 'Faculty Management' }).click();
   await page.getByRole('button', { name: /^Student Batches \(/ }).click();
   await page.getByRole('row').filter({ hasText: name }).getByText('Not set', { exact: true }).waitFor();
+  const post = async data => context.request.post(origin + '/api/academic/batches', { data, headers: { Origin: origin } });
+  const stored = batchId => sql(`SELECT coalesce(batch_number,'<null>') FROM batches WHERE id='${batchId}'`);
+  for (const [sent, expected] of [['\u001cb26\u001f', 'B26'], ['\u001c', null]]) {
+    const created = await post({ ...payload, name: `Cohort ${randomUUID().slice(0, 8)}`, batchNumber: sent });
+    assert.equal(created.status(), 201);
+    const body = await created.json();
+    assert.equal(body.batchNumber, expected);
+    assert.equal(stored(body.id), expected ?? '<null>');
+    const updated = await put({ ...payload, batchNumber: sent });
+    assert.equal(updated.status(), 200);
+    assert.equal((await updated.json()).batchNumber, expected);
+    assert.equal(stored(id), expected ?? '<null>');
+  }
   for (const bad of ['C27', 'B1234567', 27]) assert.equal((await put({ ...payload, batchNumber: bad })).status(), 400);
   assert.equal((await put({ ...payload, unknown: true })).status(), 400);
   assert.equal((await put({ ...payload, batchNumber: 'B28' }, { Origin: 'https://other.test' })).status(), 403);

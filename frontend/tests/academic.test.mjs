@@ -165,11 +165,30 @@ test('numbered batches retain cohort numbers across writes and every read path',
   assert.equal((await write('PUT', 'B27')).body.batchNumber, 'B27');
   assert.equal((await write('PUT', undefined, false)).body.batchNumber, 'B27');
   assert.equal((await write('PUT', null)).body.batchNumber, null);
-  for (const invalid of ['C26', 'B1234567', 26]) {
+  for (const invalid of [26, true, {}, []]) {
     assert.equal((await write('PUT', invalid)).status, 400);
   }
   assert.equal((await proxy(request(token, 'batches', 'POST', { ...bodies.batches, batchNumber: 'B26', secret: 'bad' }), 'batches')).status, 400);
 });
+test('batch number strings are forwarded unchanged for Spring to validate', async () => {
+  const token = await credential('SYSTEM_ADMIN');
+  let sent;
+  globalThis.fetch = async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return Response.json({ message: 'private detail' }, { status: 400 });
+  };
+  for (const method of ['POST', 'PUT']) {
+    const path = method === 'POST' ? 'batches' : `batches/${batchId}`;
+    for (const value of ['\u001c', '\u001cb26\u001f', 'C26', 'B1234567']) {
+      sent = undefined;
+      const response = await proxy(request(token, path, method, { ...bodies.batches, batchNumber: value }), path);
+      assert.equal(sent.batchNumber, value);
+      assert.equal(response.status, 400);
+      assert(!(await response.text()).includes('private'));
+    }
+  }
+});
+
 for (const status of [401, 403, 404, 409, 500]) {
   test(`backend ${status} is preserved or safely mapped without diagnostics`, async () => {
     globalThis.fetch = async () => Response.json({ message: 'private SQL and credentials' }, { status });

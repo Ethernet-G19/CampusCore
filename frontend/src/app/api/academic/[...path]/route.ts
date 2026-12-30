@@ -62,9 +62,9 @@ async function proxy(request: NextRequest, segments: string[]) {
         || input.name.trim().length > (entity === 'batches' ? 100 : 150)) return failure(400, 'Provide a valid academic name and expected fields');
     if (entity === 'degrees' && (typeof input.facultyId !== 'string' || !uuid.test(input.facultyId))) return failure(400, 'Select a valid parent faculty');
     if (entity === 'batches' && (typeof input.degreeId !== 'string' || !uuid.test(input.degreeId) || typeof input.year !== 'string' || !/^\d{4}$/.test(input.year))) return failure(400, 'Provide a valid parent degree and four-digit year');
+    // Spring owns string rules (trim, blank, pattern). JavaScript and Java trim differently, so only check the type here.
     if (entity === 'batches' && Object.hasOwn(input, 'batchNumber')
-        && input.batchNumber !== null
-        && (typeof input.batchNumber !== 'string' || (input.batchNumber.trim() !== '' && !/^[Bb]\d{1,6}$/.test(input.batchNumber.trim())))) {
+        && input.batchNumber !== null && typeof input.batchNumber !== 'string') {
       return failure(400, 'Provide a valid batch number');
     }
     body = JSON.stringify({ ...input, name: input.name.trim() });
