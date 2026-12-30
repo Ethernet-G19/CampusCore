@@ -13,15 +13,18 @@ function parseEntity(input: unknown, entity: Entity) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const value = input as Record<string, unknown>;
   if (typeof value.id !== 'string' || !uuid.test(value.id) || typeof value.name !== 'string') return null;
-  const result: Record<string, string> = { id: value.id, name: value.name };
+  const result: Record<string, string | null> = { id: value.id, name: value.name };
   if (entity === 'degrees') {
     if (typeof value.facultyId !== 'string' || !uuid.test(value.facultyId) || typeof value.facultyName !== 'string') return null;
     Object.assign(result, { facultyId: value.facultyId, facultyName: value.facultyName });
   }
   if (entity === 'batches') {
     if (typeof value.degreeId !== 'string' || !uuid.test(value.degreeId) || typeof value.degreeName !== 'string'
-        || typeof value.year !== 'string' || !/^\d{4}$/.test(value.year)) return null;
-    Object.assign(result, { degreeId: value.degreeId, degreeName: value.degreeName, year: value.year });
+        || typeof value.year !== 'string' || !/^\d{4}$/.test(value.year)
+        || !Object.hasOwn(value, 'batchNumber')
+        || (value.batchNumber !== null && (typeof value.batchNumber !== 'string' || !/^B\d{1,6}$/.test(value.batchNumber)))) return null;
+    Object.assign(result, { degreeId: value.degreeId, degreeName: value.degreeName, year: value.year,
+      batchNumber: value.batchNumber });
   }
   return result;
 }
@@ -54,11 +57,16 @@ async function proxy(request: NextRequest, segments: string[]) {
     let input;
     try { input = await request.json(); } catch { return failure(400, 'Invalid JSON request body'); }
     if (!input || typeof input !== 'object' || Array.isArray(input)) return failure(400, 'Invalid academic payload');
-    const allowed = entity === 'faculties' ? ['name'] : entity === 'degrees' ? ['name', 'facultyId'] : ['name', 'year', 'degreeId'];
+    const allowed = entity === 'faculties' ? ['name'] : entity === 'degrees' ? ['name', 'facultyId'] : ['name', 'year', 'degreeId', 'batchNumber'];
     if (Object.keys(input).some(key => !allowed.includes(key)) || typeof input.name !== 'string' || !input.name.trim()
         || input.name.trim().length > (entity === 'batches' ? 100 : 150)) return failure(400, 'Provide a valid academic name and expected fields');
     if (entity === 'degrees' && (typeof input.facultyId !== 'string' || !uuid.test(input.facultyId))) return failure(400, 'Select a valid parent faculty');
     if (entity === 'batches' && (typeof input.degreeId !== 'string' || !uuid.test(input.degreeId) || typeof input.year !== 'string' || !/^\d{4}$/.test(input.year))) return failure(400, 'Provide a valid parent degree and four-digit year');
+    if (entity === 'batches' && Object.hasOwn(input, 'batchNumber')
+        && input.batchNumber !== null
+        && (typeof input.batchNumber !== 'string' || (input.batchNumber.trim() !== '' && !/^[Bb]\d{1,6}$/.test(input.batchNumber.trim())))) {
+      return failure(400, 'Provide a valid batch number');
+    }
     body = JSON.stringify({ ...input, name: input.name.trim() });
   }
   try {
