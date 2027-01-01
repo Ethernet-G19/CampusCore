@@ -1,7 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Button, ButtonLink } from '@/components/common/Button';
+import { PageHeader } from '@/components/common/PageHeader';
+import { StatusBanner, type StatusBannerState } from '@/components/common/StatusBanner';
 import NoticeCard from '@/components/notices/NoticeCard';
 import { getNotices } from '@/services/noticeService';
 import type { NoticeResponseDto } from '@/types/notice';
@@ -21,6 +24,7 @@ export default function DashboardHome() {
   const [pending, setPending] = useState(true);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
+  const activeCategoryButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -33,24 +37,52 @@ export default function DashboardHome() {
   }, [category, reload]);
 
   const firstName = identity?.displayName.trim().split(/\s+/)[0];
+  let noticeStatus: StatusBannerState | null = null;
+  if (pending) {
+    noticeStatus = { kind: 'loading', message: 'Loading campus notices…' };
+  } else if (error) {
+    noticeStatus = {
+      kind: 'error',
+      message: 'Campus updates could not be loaded.',
+      action: <Button onClick={() => {
+        activeCategoryButton.current?.focus();
+        setReload((value) => value + 1);
+      }}>Retry</Button>,
+    };
+  } else if (notices.length === 0) {
+    noticeStatus = { kind: 'empty', title: 'No notices yet', message: 'Updates will appear here when published.' };
+  }
+
   return <div className="mx-auto w-full max-w-[1500px] min-w-0">
-    <p className="text-[11px] font-bold uppercase tracking-[0.13em] text-[#007E9B]">Your campus, connected</p>
-    <h1 className="mt-2 break-words text-2xl font-bold tracking-tight sm:text-3xl">Welcome back{firstName ? `, ${firstName}` : ''}.</h1>
-    <p className="mt-2 text-sm text-[#728496]">The latest updates from your campus community.</p>
+    <PageHeader
+      eyebrow="Your campus, connected"
+      title={`Welcome back${firstName ? `, ${firstName}` : ''}.`}
+      description="The latest updates from your campus community."
+    />
     <div className="mt-8 grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,13fr)_minmax(280px,7fr)]">
       <div className="min-w-0 space-y-5">
-        <div role="group" aria-label="Home notice category" className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl border border-[#E8EEF2] bg-white p-2">
-          {categories.map((item) => <button key={item.value} type="button" aria-pressed={category === item.value} onClick={() => setCategory(item.value)}
-            className={`min-h-10 flex-1 rounded-xl px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007E9B] ${category === item.value ? 'bg-[#007E9B] text-white' : 'text-[#006F8B] hover:bg-[#DDF3F3]'}`}>{item.label}</button>)}
-          <span className="hidden px-3 text-[11px] font-bold uppercase tracking-wide text-[#728496] sm:inline">Live notices</span>
+        <div role="group" aria-label="Home notice category" className="flex min-w-0 flex-wrap items-center gap-2 rounded-ui-panel border border-ui-border bg-ui-surface p-2">
+          {categories.map((item) => <Button
+            key={item.value}
+            ref={category === item.value ? activeCategoryButton : undefined}
+            variant={category === item.value ? 'primary' : 'ghost'}
+            aria-pressed={category === item.value}
+            aria-controls="home-notice-results"
+            onClick={() => setCategory(item.value)}
+            className="flex-1"
+          >{item.label}</Button>)}
+          <span className="hidden px-3 font-ui text-ui-meta font-semibold uppercase tracking-wide text-ui-muted sm:inline">Live notices</span>
         </div>
-        <section aria-label={`${category === 'ACADEMICS' ? 'Academic' : 'Campus life'} updates`} aria-busy={pending} className="min-w-0 space-y-4">
-          {pending ? <div role="status" className="rounded-[20px] border border-[#E8EEF2] bg-white px-6 py-12 text-center text-sm text-[#728496]">Loading campus notices…</div>
-            : error ? <div role="alert" className="rounded-[20px] border border-amber-200 bg-white p-6"><p className="text-sm text-slate-700">Campus updates could not be loaded.</p><button type="button" onClick={() => setReload((value) => value + 1)} className="mt-4 rounded-xl bg-[#007E9B] px-4 py-2 text-sm font-semibold text-white">Retry</button></div>
-            : notices.length === 0 ? <div role="status" className="rounded-[20px] border border-dashed border-slate-300 bg-white px-6 py-12 text-center"><p className="font-semibold">No notices yet</p><p className="mt-2 text-sm text-[#728496]">Updates will appear here when published.</p></div>
-            : notices.map((notice) => <NoticeCard key={notice.id} notice={notice} />)}
-        </section>
-        <Link href="/dashboard/notices" className="inline-flex min-h-11 items-center rounded-xl border border-[#007E9B] px-4 py-2 text-sm font-semibold text-[#006F8B] hover:bg-[#DDF3F3]">Open full Noticeboard →</Link>
+        <div>
+          <StatusBanner state={noticeStatus} />
+          <section id="home-notice-results" aria-labelledby="home-notices-heading" aria-busy={pending} className="min-w-0">
+            <h2 id="home-notices-heading" className="sr-only">{category === 'ACADEMICS' ? 'Academic' : 'Campus life'} updates</h2>
+            {!noticeStatus && <div className="space-y-4">
+              {notices.map((notice) => <NoticeCard key={notice.id} notice={notice} />)}
+            </div>}
+          </section>
+        </div>
+        <ButtonLink href="/dashboard/notices" variant="secondary">Open full Noticeboard <span aria-hidden="true">→</span></ButtonLink>
       </div>
       <aside aria-label="At a glance" className="min-w-0 space-y-4">
         <h2 className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[#728496]">At a glance</h2>

@@ -135,7 +135,12 @@ before(async () => {
   });
   assert.equal(upload.status, 201);
   entryWithReceipt = await upload.json();
-  for (let i = 0; i < 7; i++) await spring('/api/v1/notices', { title: `T8A Academic ${i}`, content: `Persisted notice ${i}. ` + (i === 6 ? 'LongContent'.repeat(40) : 'Campus update.'), category: 'ACADEMIC', audience: 'GENERAL', facultyId: null }, admin, 201);
+  for (let i = 0; i < 6; i++) await spring('/api/v1/notices', { title: `T8A Academic ${i}`, content: `Persisted notice ${i}. ` + (i === 2 ? 'LongContent'.repeat(40) : 'Campus update.'), category: 'ACADEMIC', audience: 'GENERAL', facultyId: null }, admin, 201);
+  await spring('/api/v1/notices', {
+    title: 'Library hours during assessment week',
+    content: 'The library will stay open until 9 p.m. on weekdays during assessment week. Group study rooms are available by reservation.',
+    category: 'ACADEMIC', audience: 'GENERAL', facultyId: null,
+  }, admin, 201);
   await spring('/api/v1/notices', { title: 'Other faculty only', content: 'Must be scoped by Spring.', category: 'ACADEMIC', audience: 'FACULTY', facultyId: facultyB.id }, admin, 201);
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
   writeFileSync(path.join(output, 'environment.json'), JSON.stringify({ database, pgPort, origin, api }, null, 2));
@@ -249,7 +254,7 @@ for (const role of Object.keys(roles)) for (const width of [1920, 768, 320, 375]
 
 test('Home shows an empty Academics tab and a populated newest-first Campus Life tab', async t => {
   const { page } = await open(t); await settled(page);
-  await visible(page.getByText('No notices yet', { exact: true }));
+  await visible(page.getByRole('status').getByText('No notices yet', { exact: true }));
   assert.equal(await page.getByRole('button', { name: 'Academics', exact: true }).getAttribute('aria-pressed'), 'true');
   await campusLife(page);
   assert.equal(await page.getByRole('button', { name: 'Campus Life', exact: true }).getAttribute('aria-pressed'), 'true');
@@ -258,22 +263,80 @@ test('Home shows an empty Academics tab and a populated newest-first Campus Life
   assert.deepEqual(await page.locator('main article h3').allTextContents(), data.slice(0, 5).map(n => n.title));
 });
 
+const auditViewports = [[1920, 1080], [1440, 900], [1024, 768], [768, 1024], [390, 844], [375, 820], [320, 640]];
+for (const [width, height] of auditViewports) test(`Phase 1 Home feed at ${width}×${height}`, async t => {
+  const { page } = await open(t, 'STUDENT', { width, height });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await settled(page);
+  const academics = page.getByRole('button', { name: 'Academics', exact: true });
+  const campusLifeButton = page.getByRole('button', { name: 'Campus Life', exact: true });
+  const noticeboard = page.getByRole('link', { name: 'Open full Noticeboard', exact: true });
+  const heading = page.getByRole('heading', { level: 1, name: 'Welcome back, Shell.', exact: true });
+
+  const typography = await heading.evaluate(async element => {
+    await document.fonts.ready;
+    const styles = getComputedStyle(element);
+    return [styles.fontFamily, styles.fontSize];
+  });
+  assert.match(typography[0], /inter/i);
+  assert.equal(typography[1], width >= 640 ? '31px' : '25px');
+
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.equal(await academics.evaluate(element => element === document.activeElement), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await campusLifeButton.evaluate(element => element === document.activeElement), true);
+  const target = await campusLifeButton.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44, 'Notice category has a 44px target');
+  assert.deepEqual(await campusLifeButton.evaluate(element => {
+    const style = getComputedStyle(element);
+    return [element.matches(':focus-visible'), style.outlineStyle, style.outlineWidth, style.outlineOffset, style.outlineColor];
+  }), [true, 'solid', '2px', '2px', 'rgb(0, 111, 139)']);
+  await page.keyboard.press('Space');
+  await page.getByRole('heading', { name: 'Library hours during assessment week', exact: true }).waitFor();
+  assert.equal(await campusLifeButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(await academics.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.getByRole('region', { name: 'Campus life updates' }).getAttribute('aria-busy'), 'false');
+  await fits(page);
+
+  if (width === 375) {
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.screenshot({ path: path.join(output, 'phase1-home-keyboard-focus.png') });
+  }
+  await page.keyboard.press('Tab');
+  assert.equal(await noticeboard.evaluate(element => element === document.activeElement), true);
+  assert.equal(await noticeboard.evaluate(element => getComputedStyle(element).outlineWidth), '2px');
+  await noticeboard.blur();
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.screenshot({ path: path.join(output, `phase1-home-${width}x${height}.png`) });
+  if (width === 375) {
+    await page.emulateMedia({ forcedColors: 'active' });
+    const selectedBorder = await campusLifeButton.evaluate(element => getComputedStyle(element).borderColor);
+    const inactiveBorder = await academics.evaluate(element => getComputedStyle(element).borderColor);
+    assert.notEqual(selectedBorder, inactiveBorder, 'Pressed state stays distinguishable in forced colours');
+  }
+});
+
 test('Home loading states, feed failure/retry and profile failure/retry recover against real services', async t => {
   const { page } = await open(t, 'STUDENT', { width: 375, height: 900 }, null);
   let release; const gate = new Promise(resolve => { release = resolve; });
   t.after(() => release());
   await page.route('**/api/notices**', async route => { await gate; await route.continue(); });
   await page.goto(origin + '/dashboard');
-  await visible(page.getByText(/Loading campus notices/)); await visible(page.getByText(/Loading profile/));
+  await visible(page.getByRole('status').getByText(/Loading campus notices/)); await visible(page.getByText(/Loading profile/));
   await page.screenshot({ path: path.join(output, 'home-loading.png'), fullPage: true });
   release(); await settled(page); await page.unrouteAll({ behavior: 'wait' });
   await page.route(/\/api\/notices$/, route => route.fulfill({ status: 503, json: { error: 'Test outage' } }));
   await page.route('**/api/notices/context', route => route.fulfill({ status: 503, json: { error: 'Test outage' } }));
-  await page.reload(); await visible(page.getByText('Campus updates could not be loaded.', { exact: true }));
+  await page.reload(); await visible(page.getByRole('alert').getByText('Campus updates could not be loaded.', { exact: true }));
   await visible(page.getByRole('button', { name: 'Retry profile', exact: true })); await fits(page);
   await page.screenshot({ path: path.join(output, 'home-error.png'), fullPage: true });
   await page.unrouteAll({ behavior: 'wait' });
-  await page.getByRole('button', { name: 'Retry', exact: true }).click(); await page.getByRole('button', { name: 'Retry profile', exact: true }).click();
+  await page.getByRole('button', { name: 'Retry', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.getByRole('button', { name: 'Academics', exact: true }).evaluate(element => element === document.activeElement), true);
+  await page.getByRole('button', { name: 'Retry profile', exact: true }).click();
   await visible(page.locator('header').getByText('Student', { exact: true })); await settled(page);
   await campusLife(page); assert.equal(await page.locator('main article').count(), 5);
 });

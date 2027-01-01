@@ -5,6 +5,24 @@
 :root {
   --background: #f4f7f9;
   --foreground: #1e293b;
+  --ui-brand: #007e9b;
+  --ui-brand-strong: #006f8b;
+  --ui-brand-pressed: #005c73;
+  --ui-on-brand: #ffffff;
+  --ui-ink: #202b3c;
+  --ui-muted: #536579;
+  --ui-surface: #ffffff;
+  --ui-canvas: #f8fafc;
+  --ui-subtle: #f3f6fa;
+  --ui-tint: #ddf3f3;
+  --ui-border: #e8eef2;
+  --ui-control-border: #7b8da0;
+  --ui-success: #0b6b55;
+  --ui-success-surface: #d1fae5;
+  --ui-error: #b4232c;
+  --ui-error-surface: #fff1f2;
+  --ui-focus: var(--ui-brand-strong);
+  --ui-shadow-card: 0 7px 9px rgb(26 51 77 / 5%);
 }
 
 body {
@@ -15,6 +33,75 @@ body {
 @layer utilities {
   .text-balance {
     text-wrap: balance;
+  }
+
+  .ui-focus:focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 2px;
+  }
+
+  @media (forced-colors: active) {
+    .ui-focus:focus-visible {
+      outline-color: Highlight;
+    }
+  }
+}
+
+@layer components {
+  .ui-button {
+    @apply inline-flex min-h-ui-control min-w-ui-control max-w-full items-center justify-center gap-2 rounded-ui-control border border-transparent px-4 py-2 text-center font-ui text-ui-label font-semibold motion-safe:transition-colors;
+  }
+
+  .ui-button-primary {
+    @apply bg-ui-brand text-ui-on-brand;
+  }
+
+  .ui-button-primary:not(:disabled):hover {
+    @apply bg-ui-brand-strong;
+  }
+
+  .ui-button-primary:not(:disabled):active {
+    @apply bg-ui-brand-pressed;
+  }
+
+  .ui-button-secondary {
+    @apply border-ui-brand bg-ui-surface text-ui-brand-strong;
+  }
+
+  .ui-button-ghost {
+    @apply text-ui-brand-strong;
+  }
+
+  .ui-button-secondary:not(:disabled):hover,
+  .ui-button-ghost:not(:disabled):hover {
+    @apply bg-ui-tint;
+  }
+
+  .ui-button-secondary:not(:disabled):active,
+  .ui-button-ghost:not(:disabled):active {
+    @apply bg-ui-tint text-ui-brand-pressed;
+  }
+
+  .ui-button:disabled {
+    @apply cursor-not-allowed border-ui-border bg-ui-subtle text-ui-muted;
+  }
+
+  .ui-button-icon {
+    @apply size-ui-control shrink-0 p-0;
+  }
+
+  @media (forced-colors: active) {
+    .ui-button[aria-pressed="true"] {
+      border-color: Highlight;
+    }
+  }
+
+  .ui-field-control {
+    @apply block min-h-ui-control w-full min-w-0 rounded-ui-control border border-ui-control-border bg-ui-canvas px-3 py-2 font-ui text-ui-body text-ui-ink placeholder:text-ui-muted disabled:cursor-not-allowed disabled:border-ui-border disabled:bg-ui-subtle disabled:text-ui-muted;
+  }
+
+  .ui-field-control[aria-invalid="true"] {
+    @apply border-ui-error;
   }
 }
 
