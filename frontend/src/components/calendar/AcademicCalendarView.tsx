@@ -117,6 +117,8 @@ export default function AcademicCalendarView() {
   const [selectedDayKey, setSelectedDayKey] = useState<string>(() => zonedDateKey(new Date(), DEFAULT_ZONE));
   const [events, setEvents] = useState<CalendarEventResponseDto[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [hasLoadedEvents, setHasLoadedEvents] = useState(false);
+  const periodHeadingRef = useRef<HTMLHeadingElement>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [calendarContext, setCalendarContext] = useState<CalendarContextDto | null>(null);
@@ -165,6 +167,7 @@ export default function AcademicCalendarView() {
     } finally {
       if (seq === requestSeqRef.current) {
         setLoading(false);
+        setHasLoadedEvents(true);
       }
     }
   }, [anchorKey, viewMode]);
@@ -202,9 +205,9 @@ export default function AcademicCalendarView() {
     setEditingEvent(null);
     const trigger = lastFocusedRef.current;
     lastFocusedRef.current = null;
-    if (trigger && typeof trigger.focus === 'function') {
-      requestAnimationFrame(() => trigger.focus());
-    }
+    requestAnimationFrame(() => {
+      (trigger?.isConnected ? trigger : periodHeadingRef.current)?.focus();
+    });
   }, []);
 
   useEffect(() => {
@@ -384,10 +387,10 @@ export default function AcademicCalendarView() {
         await createCalendarEvent(payload);
         setStatusMsg('Calendar event created.');
       }
-      closeModal();
       if (savedNavSeq === navigationSeqRef.current) {
         await loadEvents();
       }
+      closeModal();
     } catch (err) {
       if (err instanceof ApiError) {
         setFormError(err.details?.length ? `${err.message}: ${err.details.join(', ')}` : err.message);
@@ -406,6 +409,7 @@ export default function AcademicCalendarView() {
       await deleteCalendarEvent(eventId);
       setEvents((prev) => prev.filter((item) => item.id !== eventId));
       setStatusMsg('Calendar event deleted.');
+      requestAnimationFrame(() => periodHeadingRef.current?.focus());
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMsg(err.message);
@@ -526,23 +530,25 @@ export default function AcademicCalendarView() {
             {errorMsg}
           </div>
         )}
-        {statusMsg && (
-          <div className="rounded-2xl border border-[#bce0dc] bg-[#e3f2f1] px-4 py-3 text-sm font-medium text-[#006d77]">
-            {statusMsg}
-          </div>
-        )}
+        <div role="status" aria-atomic="true">
+          {statusMsg && (
+            <div className="rounded-2xl border border-[#bce0dc] bg-[#e3f2f1] px-4 py-3 text-sm font-medium text-[#006d77]">
+              {statusMsg}
+            </div>
+          )}
+        </div>
 
         {/* Main Calendar Card */}
         <div className="rounded-[24px] border border-[#e3eceb] bg-white p-5 shadow-[0_2px_12px_rgba(11,37,42,0.03)] sm:p-6">
           {/* Card Header: Month/Range + Prev/Today/Next + View Switcher */}
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-xl font-bold tracking-[-0.015em] text-[#0b252a]">
+            <h2 ref={periodHeadingRef} tabIndex={-1} className="text-xl font-bold tracking-[-0.015em] text-[#0b252a]">
               {periodHeading}
             </h2>
 
             <div className="flex flex-wrap items-center gap-3">
               {/* View Switcher Pills (Month / Week / Agenda) */}
-              <div className="inline-flex items-center gap-1 rounded-full bg-[#f0f4f4] p-1">
+              <div role="group" aria-label="Calendar view" className="inline-flex items-center gap-1 rounded-full bg-[#f0f4f4] p-1">
                 {(
                   [
                     { mode: 'MONTH', label: 'Month' },
@@ -553,6 +559,7 @@ export default function AcademicCalendarView() {
                   <button
                     key={mode}
                     type="button"
+                    aria-pressed={viewMode === mode}
                     onClick={() => handleViewModeChange(mode)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                       viewMode === mode
@@ -594,14 +601,14 @@ export default function AcademicCalendarView() {
             </div>
           </div>
 
-          {loading ? (
+          {loading && !hasLoadedEvents ? (
             <div className="rounded-2xl border border-[#e8f0ef] bg-[#f9fbfb] py-12 text-center text-sm font-medium text-[#64797e]">
               Loading scoped calendar events...
             </div>
           ) : viewMode === 'MONTH' ? (
             <div>
               {/* Weekday Headers */}
-              <div className="mb-2 grid grid-cols-7 gap-2 text-center text-[11px] font-bold uppercase tracking-[0.06em] text-[#6a7e83]">
+              <div className="mb-2 grid grid-cols-7 gap-0.5 sm:gap-2 text-center text-[11px] font-bold uppercase tracking-[0.06em] text-[#6a7e83]">
                 {['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map((d) => (
                   <div key={d} className="py-1.5">
                     {d}
@@ -610,17 +617,22 @@ export default function AcademicCalendarView() {
               </div>
 
               {/* Rounded Day Tiles */}
-              <div className="grid grid-cols-7 gap-2">
+              <div aria-label="Month days" aria-busy={loading} className="grid grid-cols-7 gap-0.5 sm:gap-2">
                 {monthCells.map(({ key, dayNumber, inMonth }) => {
                   const dayEvents = eventsByDay.get(key) ?? [];
                   const isToday = key === todayKey;
                   const isSelected = key === selectedDayKey;
 
                   return (
-                    <div
+                    <button
                       key={key}
+                      type="button"
+                      aria-label={`${formatZonedDateKeyLabel(key, DEFAULT_ZONE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${dayEvents.length} ${dayEvents.length === 1 ? 'event' : 'events'}`}
+                      aria-pressed={isSelected}
+                      aria-current={isToday ? 'date' : undefined}
+                      aria-controls="calendar-selected-day"
                       onClick={() => setSelectedDayKey(key)}
-                      className={`min-h-[96px] cursor-pointer rounded-2xl border p-2.5 transition ${
+                      className={`min-h-[52px] min-w-0 rounded-lg border p-0.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00798c] sm:min-h-[96px] sm:rounded-2xl sm:p-2.5 ${
                         isSelected
                           ? 'border-[#9ed4ce] bg-[#dff1ef]/80'
                           : isToday
@@ -630,86 +642,33 @@ export default function AcademicCalendarView() {
                           : 'border-transparent bg-[#fbfcfc] text-[#a6b5b9]'
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1">
-                        <span
-                          className={`text-xs font-bold ${
-                            isSelected || isToday
-                              ? 'text-[#00798c]'
-                              : inMonth
-                              ? 'text-[#1c363b]'
-                              : 'text-[#aebcc0]'
-                          }`}
-                        >
+                      <span aria-hidden="true" className="flex h-full min-w-0 flex-col gap-1">
+                        <span className={`text-center text-xs font-bold sm:text-left ${isSelected || isToday ? 'text-[#00798c]' : inMonth ? 'text-[#1c363b]' : 'text-[#aebcc0]'}`}>
                           {dayNumber}
                         </span>
                         {dayEvents.length > 0 && (
-                          <span className="text-[10px] font-semibold text-[#00798c]">
-                            {dayEvents.length} {dayEvents.length === 1 ? 'event' : 'events'}
-                          </span>
+                          <>
+                            <span className="mx-auto h-1.5 w-1.5 rounded-full bg-[#38a3a5] sm:hidden" />
+                            <span className="hidden min-w-0 space-y-1 sm:block">
+                              {dayEvents.slice(0, 2).map((ev) => (
+                                <span key={ev.id} className="block truncate rounded-md bg-white/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#006d77] ring-1 ring-[#cce5e2]">
+                                  {ev.title}
+                                </span>
+                              ))}
+                              {dayEvents.length > 2 && <span className="block text-[10px] font-semibold text-[#00798c]">+{dayEvents.length - 2} more</span>}
+                            </span>
+                          </>
                         )}
-                      </div>
-
-                      {/* Event Chips + Indicator Dot */}
-                      <div className="mt-1.5 space-y-1">
-                        {dayEvents.slice(0, 2).map((ev) => (
-                          <div
-                            key={ev.id}
-                            className="group flex items-center justify-between gap-1 rounded-md bg-white/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#006d77] ring-1 ring-[#cce5e2]"
-                          >
-                            <span className="truncate">{ev.title}</span>
-                            {ev.canModify && (
-                              <span className="hidden items-center gap-1 group-hover:inline-flex">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openEditModal(ev);
-                                  }}
-                                  title="Edit event"
-                                  className="text-[#5c7277] hover:text-[#00798c]"
-                                >
-                                  ✎
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleDeleteEvent(ev.id);
-                                  }}
-                                  title="Delete event"
-                                  className="text-[#5c7277] hover:text-rose-600"
-                                >
-                                  ×
-                                </button>
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                        {dayEvents.length > 2 && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedDayKey(key);
-                            }}
-                            className="text-[10px] font-semibold text-[#00798c] underline-offset-2 hover:underline"
-                          >
-                            +{dayEvents.length - 2} more
-                          </button>
-                        )}
-                        {dayEvents.length > 0 && (
-                          <span className="mt-1 inline-block h-1.5 w-1.5 rounded-full bg-[#38a3a5]" />
-                        )}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   );
                 })}
               </div>
 
               {/* Selected Day Details Panel (surfaces all events including +N more) */}
-              <div className="mt-5 rounded-2xl border border-[#e3eceb] bg-[#f9fbfb] p-4">
+              <section id="calendar-selected-day" aria-labelledby="calendar-selected-day-title" className="mt-5 rounded-2xl border border-[#e3eceb] bg-[#f9fbfb] p-4">
                 <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-[0.06em] text-[#00798c]">
+                  <h3 id="calendar-selected-day-title" aria-live="polite" aria-atomic="true" className="text-xs font-bold uppercase tracking-[0.06em] text-[#00798c]">
                     Events on {selectedDayKey}
                   </h3>
                   <span className="text-xs font-semibold text-[#64797e]">
@@ -727,7 +686,7 @@ export default function AcademicCalendarView() {
                           key={ev.id}
                           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dce8e7] bg-white px-3.5 py-2.5 text-xs"
                         >
-                          <div className="space-y-0.5">
+                          <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-[#0b252a]">{ev.title}</span>
                               <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.classes}`}>
@@ -746,6 +705,7 @@ export default function AcademicCalendarView() {
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
+                                aria-label={`Edit ${ev.title}`}
                                 onClick={() => openEditModal(ev)}
                                 className="rounded-full border border-[#cce5e2] bg-[#e9f5f4] px-3 py-1 text-[11px] font-semibold text-[#00798c] transition hover:bg-[#d8eeec]"
                               >
@@ -753,6 +713,7 @@ export default function AcademicCalendarView() {
                               </button>
                               <button
                                 type="button"
+                                aria-label={`Delete ${ev.title}`}
                                 onClick={() => void handleDeleteEvent(ev.id)}
                                 className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100"
                               >
@@ -765,7 +726,7 @@ export default function AcademicCalendarView() {
                     })}
                   </div>
                 )}
-              </div>
+              </section>
             </div>
           ) : viewMode === 'WEEK' ? (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-7">
@@ -814,11 +775,12 @@ export default function AcademicCalendarView() {
                               className="rounded-xl border border-[#cde5e2] bg-white p-2.5 text-xs"
                             >
                               <div className="flex items-start justify-between gap-1">
-                                <span className="font-semibold text-[#0b252a]">{ev.title}</span>
+                                <span className="min-w-0 font-semibold text-[#0b252a] [overflow-wrap:anywhere]">{ev.title}</span>
                                 {ev.canModify && (
                                   <div className="flex items-center gap-1.5">
                                     <button
                                       type="button"
+                                      aria-label={`Edit ${ev.title}`}
                                       onClick={() => openEditModal(ev)}
                                       className="font-semibold text-[#7c9095] hover:text-[#00798c]"
                                       title="Edit event"
@@ -827,6 +789,7 @@ export default function AcademicCalendarView() {
                                     </button>
                                     <button
                                       type="button"
+                                      aria-label={`Delete ${ev.title}`}
                                       onClick={() => void handleDeleteEvent(ev.id)}
                                       className="font-semibold text-[#7c9095] hover:text-rose-600"
                                       title="Delete event"
@@ -873,7 +836,7 @@ export default function AcademicCalendarView() {
                       key={ev.id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e7f0ef] bg-[#f7fafa] p-4 transition hover:border-[#b7ddd9] hover:bg-[#eff8f7]"
                     >
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-bold text-[#0b252a]">{ev.title}</span>
                           <span
@@ -903,6 +866,7 @@ export default function AcademicCalendarView() {
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
+                            aria-label={`Edit ${ev.title}`}
                             onClick={() => openEditModal(ev)}
                             className="rounded-full border border-[#cce5e2] bg-[#e9f5f4] px-3.5 py-1.5 text-xs font-semibold text-[#00798c] transition hover:bg-[#d8eeec]"
                           >
@@ -910,6 +874,7 @@ export default function AcademicCalendarView() {
                           </button>
                           <button
                             type="button"
+                            aria-label={`Delete ${ev.title}`}
                             onClick={() => void handleDeleteEvent(ev.id)}
                             className="rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
                           >
@@ -950,7 +915,7 @@ export default function AcademicCalendarView() {
                     <span className="w-14 font-medium text-[#7c9095]">
                       {formatShortTime(ev.startTime, ev.timezone)}
                     </span>
-                    <span className="font-semibold text-[#0b252a]">{ev.title}</span>
+                    <span className="min-w-0 font-semibold text-[#0b252a] [overflow-wrap:anywhere]">{ev.title}</span>
                   </li>
                 );
               })}
@@ -989,7 +954,7 @@ export default function AcademicCalendarView() {
             </div>
 
             {formError && (
-              <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                 {formError}
               </div>
             )}
