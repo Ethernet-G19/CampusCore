@@ -322,21 +322,25 @@ export default function SlotMatcherView() {
               </div>
 
               {slotError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                <div id="slot-matcher-busy-error" role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                   {slotError}
                 </div>
               )}
-              {slotNotice && (
-                <div className="rounded-xl border border-[#bce0dc] bg-[#e3f2f1] px-3 py-2 text-xs font-medium text-[#006d77]">
-                  {slotNotice}
-                </div>
-              )}
+              <div role="status" aria-atomic="true">
+                {slotNotice && (
+                  <div className="rounded-xl border border-[#bce0dc] bg-[#e3f2f1] px-3 py-2 text-xs font-medium text-[#006d77]">
+                    {slotNotice}
+                  </div>
+                )}
+              </div>
 
               <form onSubmit={(e) => void handleAddBusySlot(e)} className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#16383e]">Day</label>
+                    <label htmlFor="slot-matcher-day" className="mb-1 block text-xs font-semibold text-[#16383e]">Day</label>
                     <select
+                      id="slot-matcher-day"
+                      aria-describedby={slotError ? 'slot-matcher-busy-error' : undefined}
                       value={dayOfWeek}
                       onChange={(e) => setDayOfWeek(Number(e.target.value))}
                       className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
@@ -350,10 +354,12 @@ export default function SlotMatcherView() {
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#16383e]">Start</label>
+                    <label htmlFor="slot-matcher-start" className="mb-1 block text-xs font-semibold text-[#16383e]">Start</label>
                     <input
                       type="time"
                       required
+                      id="slot-matcher-start"
+                      aria-describedby={slotError ? 'slot-matcher-busy-error' : undefined}
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
                       className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
@@ -361,10 +367,12 @@ export default function SlotMatcherView() {
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#16383e]">End</label>
+                    <label htmlFor="slot-matcher-end" className="mb-1 block text-xs font-semibold text-[#16383e]">End</label>
                     <input
                       type="time"
                       required
+                      id="slot-matcher-end"
+                      aria-describedby={slotError ? 'slot-matcher-busy-error' : undefined}
                       value={endTime}
                       onChange={(e) => setEndTime(e.target.value)}
                       className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
@@ -420,7 +428,7 @@ export default function SlotMatcherView() {
               </h2>
 
               {searchError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                <div id="slot-matcher-search-error" role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                   {searchError}
                 </div>
               )}
@@ -428,22 +436,26 @@ export default function SlotMatcherView() {
               <form onSubmit={(e) => void handleSearchSlots(e)} className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#16383e]">From *</label>
+                    <label htmlFor="slot-matcher-from" className="mb-1 block text-xs font-semibold text-[#16383e]">From *</label>
                     <input
                       type="datetime-local"
                       required
+                      id="slot-matcher-from"
+                      aria-describedby={searchError ? 'slot-matcher-search-error' : undefined}
                       value={fromLocal}
                       onChange={(e) => setFromLocal(e.target.value)}
                       className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#16383e]">
+                    <label htmlFor="slot-matcher-to" className="mb-1 block text-xs font-semibold text-[#16383e]">
                       To (max 14d) *
                     </label>
                     <input
                       type="datetime-local"
                       required
+                      id="slot-matcher-to"
+                      aria-describedby={searchError ? 'slot-matcher-search-error' : undefined}
                       value={toLocal}
                       onChange={(e) => setToLocal(e.target.value)}
                       className="w-full rounded-xl border border-[#d6e4e3] bg-[#f9fbfb] px-3 py-2 text-xs font-medium text-[#0b252a] focus:border-[#00798c] focus:bg-white focus:outline-none"
@@ -463,6 +475,7 @@ export default function SlotMatcherView() {
                       <button
                         key={preset}
                         type="button"
+                        aria-pressed={minDurationMinutes === preset}
                         onClick={() => setMinDurationMinutes(preset)}
                         className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                           minDurationMinutes === preset
@@ -477,6 +490,7 @@ export default function SlotMatcherView() {
                   <div className="max-w-xs">
                     <input
                       id="slot-matcher-min-duration"
+                      aria-describedby={searchError ? 'slot-matcher-search-error' : undefined}
                       type="number"
                       min={15}
                       max={1440}
