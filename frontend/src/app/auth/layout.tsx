@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 /**
 - CampusCore Logo Icon
-- White box container with inner squares having a #007B8F 2.5px stroke.
+- White box container with inner squares having a #007E9B 2.5px stroke.
  */
 export function CampusCoreLogo() {
   return (
@@ -18,11 +18,13 @@ export function CampusCoreLogo() {
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         className="w-5 h-5"
+        aria-hidden="true"
+        focusable="false"
       >
-        <rect x="3.75" y="3.75" width="6.5" height="6.5" rx="1.75" stroke="#007B8F" strokeWidth="2.5" />
-        <rect x="13.75" y="3.75" width="6.5" height="6.5" rx="1.75" stroke="#007B8F" strokeWidth="2.5" />
-        <rect x="3.75" y="13.75" width="6.5" height="6.5" rx="1.75" stroke="#007B8F" strokeWidth="2.5" />
-        <rect x="13.75" y="13.75" width="6.5" height="6.5" rx="1.75" stroke="#007B8F" strokeWidth="2.5" />
+        <rect x="3.75" y="3.75" width="6.5" height="6.5" rx="1.75" stroke="#007E9B" strokeWidth="2.5" />
+        <rect x="13.75" y="3.75" width="6.5" height="6.5" rx="1.75" stroke="#007E9B" strokeWidth="2.5" />
+        <rect x="3.75" y="13.75" width="6.5" height="6.5" rx="1.75" stroke="#007E9B" strokeWidth="2.5" />
+        <rect x="13.75" y="13.75" width="6.5" height="6.5" rx="1.75" stroke="#007E9B" strokeWidth="2.5" />
       </svg>
     </div>
   );
@@ -160,44 +162,45 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-slate-100 font-sans antialiased text-slate-800 selection:bg-[#007B8F] selection:text-white">
+    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#f8fafc] font-sans antialiased text-slate-800 selection:bg-[#007E9B] selection:text-white">
       {/* ========================================================= */}
       {/* LEFT PANEL: Branding, Illustration & Decorative Elements  */}
       {/* ========================================================= */}
-      <div className="relative w-full lg:w-[55%] bg-[#172942] min-h-[520px] lg:min-h-screen p-8 sm:p-12 lg:p-14 overflow-hidden flex flex-col justify-between">
+      <header aria-label="CampusCore" className="relative w-full shrink-0 overflow-hidden px-7 pb-6 pt-12 lg:flex lg:min-h-screen lg:w-[55%] lg:flex-col lg:justify-between lg:bg-[#172942] lg:p-14">
         
         {/* --- THREE STRICTLY Z-0 BACKGROUND CIRCLES --- */}
-        <div className="absolute -top-16 -left-16 w-64 h-64 rounded-full bg-[#233e59] z-0 pointer-events-none" aria-hidden="true" />
-        <div className="absolute -top-12 -right-20 w-84 h-84 lg:w-96 lg:h-96 rounded-full bg-[#244b66] z-0 pointer-events-none" aria-hidden="true" />
-        <div className="absolute -bottom-20 -right-20 w-80 h-80 lg:w-88 lg:h-88 rounded-full bg-[#1b425b] z-0 pointer-events-none" aria-hidden="true" />
+        <div className="absolute hidden lg:block -top-16 -left-16 w-64 h-64 rounded-full bg-[#233e59] z-0 pointer-events-none" aria-hidden="true" />
+        <div className="absolute hidden lg:block -top-12 -right-20 w-84 h-84 lg:w-96 lg:h-96 rounded-full bg-[#244b66] z-0 pointer-events-none" aria-hidden="true" />
+        <div className="absolute hidden lg:block -bottom-20 -right-20 w-80 h-80 lg:w-88 lg:h-88 rounded-full bg-[#1b425b] z-0 pointer-events-none" aria-hidden="true" />
 
         {/* --- FOREGROUND CONTENT (z-10) --- */}
-        <div className="relative z-10 flex flex-col gap-6">
+        <div className="relative z-10 flex flex-col gap-4 lg:gap-6">
           <div className="flex items-center gap-3">
             <CampusCoreLogo />
-            <span className="text-xl font-bold tracking-tight text-white">
+            <span className="text-2xl font-bold tracking-tight text-[#202b3c] lg:text-xl lg:text-white">
               CampusCore
             </span>
           </div>
 
           <div>
-            <span className="inline-flex items-center px-3 py-1 rounded-full text-[10px] font-semibold tracking-wider text-cyan-200/90 bg-[#254e62]/80 backdrop-blur-sm border border-cyan-700/20 uppercase">
+            <span className="inline-flex items-center rounded-full border border-transparent bg-[#ddf3f3] px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#005565] lg:border-cyan-700/20 lg:bg-[#254e62] lg:text-cyan-100">
               OFFICIAL UNIVERSITY PLATFORM
             </span>
+            <p className="mt-2 text-sm text-slate-600 lg:hidden">For your campus community</p>
           </div>
         </div>
 
         {/* Central Building Illustration */}
-        <div className="relative z-10 my-8 flex items-center justify-center">
+        <div aria-hidden="true" className="relative z-10 my-8 hidden items-center justify-center lg:flex">
           <CampusBuildingIllustration />
         </div>
 
         {/* Bottom Copy & Members Badge */}
-        <div className="relative z-10 flex flex-col gap-6">
+        <div className="relative z-10 hidden flex-col gap-6 lg:flex">
           <div className="space-y-2">
-            <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight">
+            <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight">
               Your campus. All connected.
-            </h1>
+            </h2>
             <p className="text-sm sm:text-base text-slate-300 font-normal leading-relaxed max-w-md">
               One secure space for academics, campus life, and the people who make it happen.
             </p>
@@ -212,24 +215,24 @@ export default function AuthLayout({
             </div>
           </div>
         </div>
-      </div>
+      </header>
 
       {/* ========================================================= */}
       {/* RIGHT PANEL: Form Container & Footer                      */}
       {/* ========================================================= */}
-      <div className="relative w-full lg:w-[45%] bg-white min-h-[520px] lg:min-h-screen p-8 sm:p-12 lg:p-14 flex flex-col justify-between overflow-hidden">
-        <div className="absolute -top-12 -right-12 w-48 h-48 rounded-full bg-[#f0fafa] z-0 pointer-events-none" aria-hidden="true" />
+      <main id="auth-main" className="relative flex w-full min-w-0 flex-1 flex-col justify-between px-4 pb-8 lg:min-h-screen lg:w-[45%] lg:bg-white lg:p-14">
+        <div className="absolute right-0 top-0 hidden h-48 w-24 rounded-l-full bg-[#f0fafa] lg:block" aria-hidden="true" />
 
-        <div className="relative z-10 flex-1 flex flex-col justify-center max-w-sm w-full mx-auto py-6">
+        <div className="relative z-10 mx-auto w-full max-w-[424px] rounded-3xl border border-[#e7eef2] bg-white px-5 py-6 shadow-[0_14px_32px_#1a304f14] sm:px-7 sm:py-8 lg:flex lg:flex-1 lg:flex-col lg:justify-center lg:rounded-none lg:border-0 lg:bg-transparent lg:px-0 lg:py-6 lg:shadow-none">
           {children}
         </div>
 
-        <div className="relative z-10 text-center pt-6">
-          <p className="text-[11px] text-slate-400 font-normal tracking-normal">
+        <footer className="relative z-10 text-center pt-6">
+          <p className="text-[11px] text-slate-600 font-normal tracking-normal">
             © 2026 CampusCore • University of Moratuwa
           </p>
-        </div>
-      </div>
+        </footer>
+      </main>
     </div>
   );
 }

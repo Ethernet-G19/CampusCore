@@ -1,25 +1,42 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { AuthFeedback, PasswordVisibilityButton, authInputClassName, authSubmitClassName } from '@/components/auth/AuthFormControls';
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [errors, setErrors] = useState<{ form?: string }>({});
+  const [errors, setErrors] = useState<{ form?: string; credentials?: boolean }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [activated, setActivated] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('logout') === 'unconfirmed') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('logout') === 'unconfirmed') {
       setErrors({ form: 'Signed out on this device. Server session revocation could not be confirmed.' });
+    } else if (params.get('activated') === 'true') {
+      setActivated(true);
     }
   }, []);
 
+  useEffect(() => {
+    if (errors.form) errorRef.current?.focus();
+  }, [errors]);
+
+  useEffect(() => {
+    if (activated) statusRef.current?.focus();
+  }, [activated]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrors({});
+    setActivated(false);
     setIsSubmitting(true);
 
     try {
@@ -39,7 +56,7 @@ export default function LoginPage() {
           router.push('/dashboard');
         }
       } else {
-        setErrors({ form: data.error || 'Login failed.' }); 
+        setErrors({ form: data.error || 'Login failed.', credentials: res.status === 400 || res.status === 401 });
         setIsSubmitting(false);
       }
     } catch {
@@ -50,55 +67,59 @@ export default function LoginPage() {
 
   return (
     <div className="w-full max-w-[420px] mx-auto animate-fade-in">
-      <div className="mb-8">
-        <p className="text-xs font-bold tracking-widest text-[#007B8F] uppercase mb-2">CampusCore / Secure Access</p>
-        <h1 className="text-4xl font-bold tracking-tight text-gray-900">Sign In</h1>
-        <p className="mt-3 text-gray-500">Enter your university email and password to access your dashboard.</p>
+      <div className="mb-6 lg:mb-8">
+        <p className="mb-2 hidden text-xs font-bold uppercase tracking-widest text-[#007E9B] lg:block">CampusCore / Secure Access</p>
+        <h1 className="text-[28px] font-bold tracking-tight text-gray-900 lg:text-4xl">Welcome Back</h1>
+        <p className="mt-2 text-sm text-slate-600 lg:mt-3 lg:text-base">Enter your university email and password to access your dashboard.</p>
       </div>
-      
-      <form onSubmit={handleSubmit} noValidate className="space-y-5">
+
+      <AuthFeedback error={errors.form} errorId="login-error" errorRef={errorRef} statusRef={statusRef} status={activated ? 'Account activated. Sign in with your university email and password.' : isSubmitting ? 'Signing in...' : undefined} />
+
+      <form onSubmit={handleSubmit} noValidate aria-busy={isSubmitting} className="space-y-5">
         <div>
-          <label className="block text-sm font-semibold text-gray-700 mb-1.5">University Email</label>
+          <label htmlFor="login-identifier" className="block text-sm font-semibold text-gray-700 mb-1.5">University Email</label>
           <input
+            id="login-identifier"
+            name="identifier"
             type="email"
+            autoComplete="username"
+            required
+            aria-invalid={errors.credentials || undefined}
+            aria-describedby={errors.form ? 'login-error' : undefined}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-4 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
+            className={authInputClassName}
             placeholder="name@uom.lk"
           />
         </div>
 
         <div>
-          <label className="block text-sm font-semibold text-gray-700 mb-1.5">Password</label>
+          <label htmlFor="login-password" className="block text-sm font-semibold text-gray-700 mb-1.5">Password</label>
           <div className="relative">
             <input
+              id="login-password"
+              name="password"
               type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              required
+              aria-invalid={errors.credentials || undefined}
+              aria-describedby={errors.form ? 'login-error' : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full pl-4 pr-16 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
+              className={`${authInputClassName} pr-16`}
               placeholder="••••••••"
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute inset-y-0 right-0 pr-4 flex items-center text-sm font-medium text-gray-400 hover:text-gray-600 transition-colors"
-            >
-              {showPassword ? 'Hide' : 'Show'}
-            </button>
+            <PasswordVisibilityButton shown={showPassword} onToggle={() => setShowPassword(!showPassword)} controls="login-password" />
           </div>
         </div>
 
         <button 
           type="submit" 
           disabled={isSubmitting} 
-          className="w-full bg-[#007B8F] hover:bg-[#006677] text-white py-3.5 rounded-lg font-medium mt-2 transition-colors disabled:opacity-70"
+          className={authSubmitClassName}
         >
           {isSubmitting ? 'Signing in...' : 'Sign In'}
         </button>
-
-        {errors.form && (
-          <p className="text-sm font-medium text-red-500 text-center pt-3">{errors.form}</p>
-        )}
       </form>
     </div>
   );

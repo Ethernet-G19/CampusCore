@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import { AuthFeedback, PasswordVisibilityButton, authInputClassName, authSubmitClassName } from '@/components/auth/AuthFormControls';
 
 function ActivateForm() {
   const router = useRouter();
@@ -14,8 +16,13 @@ function ActivateForm() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [errors, setErrors] = useState<{ form?: string }>({});
+  const [errors, setErrors] = useState<{ form?: string; fields?: string[] }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (errors.form) errorRef.current?.focus();
+  }, [errors]);
 
   useEffect(() => {
     let active = true;
@@ -39,6 +46,7 @@ function ActivateForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrors({});
 
     if (!invitationReady) {
@@ -47,22 +55,22 @@ function ActivateForm() {
     }
 
     if (!firstName || !lastName || !password || !confirmPassword) {
-      setErrors({ form: 'All fields are required.' });
+      setErrors({ form: 'All fields are required.', fields: [!firstName && 'firstName', !lastName && 'lastName', !password && 'password', !confirmPassword && 'confirmPassword'].filter((field): field is string => Boolean(field)) });
       return;
     }
 
     if (password.length < 8) {
-      setErrors({ form: 'Password must be at least 8 characters long.' });
+      setErrors({ form: 'Password must be at least 8 characters long.', fields: ['password'] });
       return;
     }
 
     if (new TextEncoder().encode(password).length > 72) {
-      setErrors({ form: 'Password is too long. Please use a shorter password.' });
+      setErrors({ form: 'Password is too long. Please use a shorter password.', fields: ['password'] });
       return;
     }
 
     if (password !== confirmPassword) {
-      setErrors({ form: 'Passwords do not match.' });
+      setErrors({ form: 'Passwords do not match.', fields: ['confirmPassword'] });
       return;
     }
 
@@ -91,64 +99,84 @@ function ActivateForm() {
 
   return (
     <div className="w-full max-w-[420px] mx-auto animate-fade-in">
-      <div className="mb-8">
-        <p className="text-xs font-bold tracking-widest text-[#007B8F] uppercase mb-2">CampusCore / Setup</p>
-        <h1 className="text-4xl font-bold tracking-tight text-gray-900">Activate Account</h1>
-        <p className="mt-3 text-gray-500">Welcome! Please enter your details and set a secure password to complete your registration.</p>
+      <div className="mb-6 lg:mb-8">
+        <p className="mb-2 hidden text-xs font-bold uppercase tracking-widest text-[#007E9B] lg:block">CampusCore / Setup</p>
+        <h1 className="text-[28px] font-bold tracking-tight text-gray-900 lg:text-4xl">Activate Account</h1>
+        <p className="mt-2 text-sm text-slate-600 lg:mt-3 lg:text-base">Welcome! Please enter your details and set a secure password to complete your registration.</p>
       </div>
       
-      <form onSubmit={handleSubmit} noValidate className="space-y-5">
-        <div className="grid grid-cols-2 gap-4">
+      <AuthFeedback error={errors.form} errorId="activation-error" errorRef={errorRef} status={isSubmitting ? 'Activating your account...' : !invitationReady && !errors.form ? 'Loading your invitation...' : undefined} />
+
+      <form onSubmit={handleSubmit} noValidate aria-busy={isSubmitting} className="space-y-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1.5">First Name</label>
+            <label htmlFor="activation-first-name" className="block text-sm font-semibold text-gray-700 mb-1.5">First Name</label>
             <input
               type="text"
+              id="activation-first-name"
+              name="firstName"
+              autoComplete="given-name"
+              required
+              aria-invalid={errors.fields?.includes('firstName') || undefined}
+              aria-describedby={errors.form ? 'activation-error' : undefined}
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
-              className="w-full px-4 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
+              className={authInputClassName}
               placeholder="Jane"
             />
           </div>
           <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1.5">Last Name</label>
+            <label htmlFor="activation-last-name" className="block text-sm font-semibold text-gray-700 mb-1.5">Last Name</label>
             <input
               type="text"
+              id="activation-last-name"
+              name="lastName"
+              autoComplete="family-name"
+              required
+              aria-invalid={errors.fields?.includes('lastName') || undefined}
+              aria-describedby={errors.form ? 'activation-error' : undefined}
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
-              className="w-full px-4 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
+              className={authInputClassName}
               placeholder="Doe"
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-sm font-semibold text-gray-700 mb-1.5">Set Password</label>
+          <label htmlFor="activation-password" className="block text-sm font-semibold text-gray-700 mb-1.5">Set Password</label>
           <div className="relative">
             <input
               type={showPassword ? 'text' : 'password'}
+              id="activation-password"
+              name="password"
+              autoComplete="new-password"
+              required
+              aria-invalid={errors.fields?.includes('password') || undefined}
+              aria-describedby={`activation-password-hint${errors.form ? ' activation-error' : ''}`}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full pl-4 pr-16 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
+              className={`${authInputClassName} pr-16`}
               placeholder="••••••••"
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute inset-y-0 right-0 pr-4 flex items-center text-sm font-medium text-gray-400 hover:text-gray-600 transition-colors"
-            >
-              {showPassword ? 'Hide' : 'Show'}
-            </button>
+            <PasswordVisibilityButton shown={showPassword} onToggle={() => setShowPassword(!showPassword)} controls="activation-password activation-confirm-password" plural />
           </div>
-          <p className="text-xs text-gray-500 mt-1.5">Must be at least 8 characters.</p>
+          <p id="activation-password-hint" className="text-xs text-slate-600 mt-1.5">Must be at least 8 characters.</p>
         </div>
 
         <div>
-          <label className="block text-sm font-semibold text-gray-700 mb-1.5">Confirm Password</label>
+          <label htmlFor="activation-confirm-password" className="block text-sm font-semibold text-gray-700 mb-1.5">Confirm Password</label>
           <input
             type={showPassword ? 'text' : 'password'}
+            id="activation-confirm-password"
+            name="confirmPassword"
+            autoComplete="new-password"
+            required
+            aria-invalid={errors.fields?.includes('confirmPassword') || undefined}
+            aria-describedby={errors.form ? 'activation-error' : undefined}
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
-            className="w-full px-4 py-3 rounded-lg border bg-[#F3F6F8] border-transparent focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007B8F]/20 focus:border-[#007B8F] transition-colors"
+            className={authInputClassName}
             placeholder="••••••••"
           />
         </div>
@@ -156,22 +184,19 @@ function ActivateForm() {
         <button 
           type="submit" 
           disabled={isSubmitting || !invitationReady}
-          className="w-full bg-[#007B8F] hover:bg-[#006677] text-white py-3.5 rounded-lg font-medium mt-2 transition-colors disabled:opacity-70"
+          className={authSubmitClassName}
         >
           {isSubmitting ? 'Activating...' : 'Activate Account'}
         </button>
-
-        {errors.form && (
-          <p className="text-sm font-medium text-red-500 text-center pt-3">{errors.form}</p>
-        )}
       </form>
+      <Link href="/auth/login" className="mt-5 inline-block rounded text-sm font-semibold text-[#007E9B] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#007E9B]">Back to Sign In</Link>
     </div>
   );
 }
 
 export default function ActivatePage() {
   return (
-    <Suspense fallback={<div className="text-center mt-10 text-gray-500">Loading activation form...</div>}>
+    <Suspense fallback={<div role="status" className="text-center mt-10 text-slate-600">Loading activation form...</div>}>
       <ActivateForm />
     </Suspense>
   );

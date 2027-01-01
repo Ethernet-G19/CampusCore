@@ -206,6 +206,19 @@ jobs:
         run: python3 backend/scripts/verify_t8b_fullstack.py notice-browser --state "$REVIEW_STATE"
       - name: Workspace live
         run: python3 backend/scripts/verify_t8b_fullstack.py workspace-browser --state "$REVIEW_STATE"
+      - name: Auth accessibility and responsive real-stack regressions
+        working-directory: frontend
+        env:
+          AUTH59_LIVE_TESTS: "true"
+          AUTH59_ARTIFACTS: ${{ runner.temp }}/campuscore-auth-ui
+        run: node --test tests/auth-ui-live.integration.mjs
+      - name: Upload auth screenshots and redacted regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auth-ui-regression-evidence
+          path: ${{ runner.temp }}/campuscore-auth-ui
+          if-no-files-found: ignore
       - name: Stop disposable services
         if: always() && env.REVIEW_STATE != ''
         run: python3 backend/scripts/verify_t8b_fullstack.py stop --state "$REVIEW_STATE"
