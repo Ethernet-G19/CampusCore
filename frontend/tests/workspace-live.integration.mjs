@@ -351,22 +351,78 @@ for (const width of [1024, 1280, 1440]) test(`${width}px desktop breakpoint keep
   await page.keyboard.press('Enter'); await page.waitForURL('**/dashboard/notices'); await settled(page); await fits(page);
 });
 
-// Known finding outside Ticket 6: academicService -> api.ts calls NEXT_PUBLIC_API_URL or http://localhost:8080/api/v1
-// directly, with no Authorization header. Kept as a TODO so it stays visible and is not silently dropped.
-test('Academic Administration integration finding is reproducible and remains separately scoped', { todo: 'Separate finding: academic browser calls bypass Next.js and send no Authorization' }, async t => {
-  const { page, actor } = await open(t, 'SYSTEM_ADMIN'); await settled(page);
-  const requests = [];
-  // Observe and abort legacy direct calls; never contact an existing service on port 8080.
-  await page.route(url => /^\/api\/v1\/(faculties|degrees|batches)$/.test(url.pathname), async route => {
-    requests.push({ url: route.request().url(), authorization: route.request().headers().authorization });
-    await route.abort('failed');
-  });
-  await page.locator('#workspace-sidebar').getByRole('link', { name: 'Academic administration', exact: true }).click();
-  await page.waitForURL('**/admin/academic');
-  await visible(page.getByText('Academic data could not be loaded:', { exact: true }));
-  assert.equal(requests.length, 3); assert.ok(requests.every(r => !r.authorization));
-  assert.equal((await fetch(api + '/api/v1/faculties')).status, 401);
-  assert.equal((await spring('/api/v1/faculties', undefined, actor)).length, 2);
-  console.log('SEPARATE FINDING: academic browser calls lack Authorization (API base may use configured rewrites); isolated Spring rejects unauthenticated calls (401), authenticated calls succeed.');
-  await page.getByRole('link', { name: 'Noticeboard', exact: true }).click(); await page.waitForURL('**/dashboard/notices'); await settled(page);
+test('Academic UI and proxy preserve cohort numbers across create, reads, update, omit and clear', async t => {
+  const { page, context } = await open(t, 'SYSTEM_ADMIN', undefined, '/admin/academic');
+  const name = `Cohort ${randomUUID().slice(0, 8)}`;
+  await page.getByRole('button', { name: 'Faculty Management' }).click();
+  await visible(page.getByRole('button', { name: /^Student Batches \(/ }));
+  await page.getByRole('button', { name: /^Student Batches \(/ }).click();
+  await page.getByRole('button', { name: '+ Add Batch' }).click();
+  const modal = page.getByRole('heading', { name: 'Add New Student Batch' }).locator('xpath=../../..');
+  await modal.locator('select').selectOption(sql(`SELECT id FROM degrees WHERE name='Ledger test degree' AND faculty_id='${facultyA.id}'`));
+  await modal.getByPlaceholder('e.g. SE 2024 Intake - Fall').fill(name);
+  await modal.getByPlaceholder('2024', { exact: true }).fill('2026');
+  await modal.locator('#batch-number').fill('B26');
+  await modal.getByRole('button', { name: 'Create Batch' }).click();
+  const row = page.getByRole('row').filter({ hasText: name });
+  await row.getByText('B26', { exact: true }).waitFor();
+  const id = sql(`SELECT id FROM batches WHERE name=${quote(name)}`);
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  assert.equal(sql(`SELECT batch_number FROM batches WHERE id='${id}'`), 'B26');
+  const read = async route => {
+    const response = await context.request.get(origin + '/api/academic/' + route);
+    assert.equal(response.status(), 200, route);
+    return response.json();
+  };
+  for (const route of ['batches', `batches/${id}`, `batches?degreeId=${sql(`SELECT degree_id FROM batches WHERE id='${id}'`)}`,
+    `degrees/${sql(`SELECT degree_id FROM batches WHERE id='${id}'`)}/batches`]) {
+    const result = await read(route);
+    assert.equal((Array.isArray(result) ? result.find(item => item.id === id) : result).batchNumber, 'B26');
+  }
+  sql(`UPDATE users SET batch_id='${id}' WHERE email=${quote(actors.get('MAIN_REP').email)}`);
+  const notice = await spring('/api/v1/notices', { title: `Cohort ${name}`, content: 'Cohort routing check',
+    category: 'ACADEMIC', audience: 'BATCH' }, actors.get('MAIN_REP'), 201);
+  assert.equal(notice.batchNumber, 'B26');
+  await page.reload();
+  await page.getByRole('button', { name: 'Faculty Management' }).click();
+  await page.getByRole('button', { name: /^Student Batches \(/ }).click();
+  await page.getByRole('row').filter({ hasText: name }).getByText('B26', { exact: true }).waitFor();
+  await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: 'Edit' }).click();
+  const edit = page.getByRole('heading', { name: 'Edit Student Batch' }).locator('xpath=../../..');
+  await edit.locator('#batch-number').fill('B27');
+  await edit.getByRole('button', { name: 'Save Changes' }).click();
+  await page.getByRole('row').filter({ hasText: name }).getByText('B27', { exact: true }).waitFor();
+  assert.equal(sql(`SELECT batch_number FROM batches WHERE id='${id}'`), 'B27');
+  await page.reload();
+  await page.getByRole('button', { name: 'Faculty Management' }).click();
+  await page.getByRole('button', { name: /^Student Batches \(/ }).click();
+  await page.getByRole('row').filter({ hasText: name }).getByText('B27', { exact: true }).waitFor();
+  const payload = { name, year: '2026', degreeId: sql(`SELECT degree_id FROM batches WHERE id='${id}'`) };
+  const put = async (data, headers = { Origin: origin }) => context.request.put(origin + `/api/academic/batches/${id}`, { data, headers });
+  assert.equal((await (await put(payload)).json()).batchNumber, 'B27', 'omission preserves stored number');
+  assert.equal((await (await put({ ...payload, batchNumber: null })).json()).batchNumber, null);
+  assert.equal(sql(`SELECT coalesce(batch_number,'<null>') FROM batches WHERE id='${id}'`), '<null>');
+  await page.reload();
+  await page.getByRole('button', { name: 'Faculty Management' }).click();
+  await page.getByRole('button', { name: /^Student Batches \(/ }).click();
+  await page.getByRole('row').filter({ hasText: name }).getByText('Not set', { exact: true }).waitFor();
+  const post = async data => context.request.post(origin + '/api/academic/batches', { data, headers: { Origin: origin } });
+  const stored = batchId => sql(`SELECT coalesce(batch_number,'<null>') FROM batches WHERE id='${batchId}'`);
+  for (const [sent, expected] of [['\u001cb26\u001f', 'B26'], ['\u001c', null]]) {
+    const created = await post({ ...payload, name: `Cohort ${randomUUID().slice(0, 8)}`, batchNumber: sent });
+    assert.equal(created.status(), 201);
+    const body = await created.json();
+    assert.equal(body.batchNumber, expected);
+    assert.equal(stored(body.id), expected ?? '<null>');
+    const updated = await put({ ...payload, batchNumber: sent });
+    assert.equal(updated.status(), 200);
+    assert.equal((await updated.json()).batchNumber, expected);
+    assert.equal(stored(id), expected ?? '<null>');
+  }
+  for (const bad of ['C27', 'B1234567', 27]) assert.equal((await put({ ...payload, batchNumber: bad })).status(), 400);
+  assert.equal((await put({ ...payload, unknown: true })).status(), 400);
+  assert.equal((await put({ ...payload, batchNumber: 'B28' }, { Origin: 'https://other.test' })).status(), 403);
+  const student = await open(t, 'STUDENT', undefined, null);
+  assert.equal((await student.context.request.put(origin + `/api/academic/batches/${id}`, { data: { ...payload, batchNumber: 'B28' }, headers: { Origin: origin } })).status(), 403);
+  assert.equal(sql(`SELECT coalesce(batch_number,'<null>') FROM batches WHERE id='${id}'`), '<null>');
 });

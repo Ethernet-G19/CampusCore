@@ -56,7 +56,7 @@ const facultyId = randomUUID(), degreeId = randomUUID(), batchId = randomUUID();
 const records = {
   faculties: { id: facultyId, name: 'Computing' },
   degrees: { id: degreeId, name: 'Software Engineering', facultyId, facultyName: 'Computing' },
-  batches: { id: batchId, name: '2026 Intake', year: '2026', degreeId, degreeName: 'Software Engineering' },
+  batches: { id: batchId, name: '2026 Intake', year: '2026', batchNumber: null, degreeId, degreeName: 'Software Engineering' },
 };
 const bodies = { faculties: { name: 'Computing' }, degrees: { name: 'Software Engineering', facultyId },
   batches: { name: '2026 Intake', year: '2026', degreeId } };
@@ -135,6 +135,60 @@ test('cross-origin mutations and untrusted DTO fields are rejected', async () =>
   assert.equal((await proxy(request(token, 'faculties', 'POST', { ...bodies.faculties, role: 'SYSTEM_ADMIN' }), 'faculties')).status, 400);
   assert.equal((await proxy(request(token, 'batches', 'POST', { ...bodies.batches, year: 'bad' }), 'batches')).status, 400);
 });
+
+test('numbered batches retain cohort numbers across writes and every read path', async () => {
+  const token = await credential('SYSTEM_ADMIN');
+  let saved = { ...records.batches, batchNumber: null };
+  globalThis.fetch = async (url, options) => {
+    const upstream = new URL(url);
+    if (options.method === 'POST' || options.method === 'PUT') {
+      const payload = JSON.parse(options.body);
+      if (Object.hasOwn(payload, 'batchNumber')) saved.batchNumber = payload.batchNumber;
+      return Response.json(saved, { status: options.method === 'POST' ? 201 : 200 });
+    }
+    assert.match(upstream.pathname, /\/api\/v1\/(batches|degrees\/[^/]+\/batches)/);
+    return Response.json(upstream.pathname.endsWith(`/${batchId}`) ? saved : [saved]);
+  };
+  const write = async (method, value, present = true) => {
+    const path = method === 'POST' ? 'batches' : `batches/${batchId}`;
+    const payload = { ...bodies.batches, ...(present ? { batchNumber: value } : {}) };
+    const response = await proxy(request(token, path, method, payload), path);
+    return { status: response.status, body: await response.json() };
+  };
+  assert.deepEqual(await write('POST', 'B26'), { status: 201, body: { ...records.batches, batchNumber: 'B26' } });
+  for (const path of ['batches', `batches/${batchId}`, `batches?degreeId=${degreeId}`, `degrees/${degreeId}/batches`]) {
+    const response = await proxy(request(token, path), path);
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal((Array.isArray(body) ? body[0] : body).batchNumber, 'B26', path);
+  }
+  assert.equal((await write('PUT', 'B27')).body.batchNumber, 'B27');
+  assert.equal((await write('PUT', undefined, false)).body.batchNumber, 'B27');
+  assert.equal((await write('PUT', null)).body.batchNumber, null);
+  for (const invalid of [26, true, {}, []]) {
+    assert.equal((await write('PUT', invalid)).status, 400);
+  }
+  assert.equal((await proxy(request(token, 'batches', 'POST', { ...bodies.batches, batchNumber: 'B26', secret: 'bad' }), 'batches')).status, 400);
+});
+test('batch number strings are forwarded unchanged for Spring to validate', async () => {
+  const token = await credential('SYSTEM_ADMIN');
+  let sent;
+  globalThis.fetch = async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return Response.json({ message: 'private detail' }, { status: 400 });
+  };
+  for (const method of ['POST', 'PUT']) {
+    const path = method === 'POST' ? 'batches' : `batches/${batchId}`;
+    for (const value of ['\u001c', '\u001cb26\u001f', 'C26', 'B1234567']) {
+      sent = undefined;
+      const response = await proxy(request(token, path, method, { ...bodies.batches, batchNumber: value }), path);
+      assert.equal(sent.batchNumber, value);
+      assert.equal(response.status, 400);
+      assert(!(await response.text()).includes('private'));
+    }
+  }
+});
+
 for (const status of [401, 403, 404, 409, 500]) {
   test(`backend ${status} is preserved or safely mapped without diagnostics`, async () => {
     globalThis.fetch = async () => Response.json({ message: 'private SQL and credentials' }, { status });
